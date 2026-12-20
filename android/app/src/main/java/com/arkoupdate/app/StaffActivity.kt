@@ -1,0 +1,218 @@
+package com.arkoupdate.app
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+
+class StaffActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState:Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            MaterialTheme(colorScheme=lightColorScheme(primary=Color(0xFFBC1630),surface=Color.White,
+                surfaceVariant=Color(0xFFF1F4F8),onSurface=Color(0xFF111D30),background=Color.White)){
+                Surface(Modifier.fillMaxSize()){ StaffDesk { finish() } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StaffDesk(exit:()->Unit) {
+    val api=remember { NewsApi() }
+    var page by remember { mutableStateOf("login") }
+    var message by remember { mutableStateOf("") }
+    var draft by remember { mutableStateOf<JSONObject?>(null) }
+    var busy by remember {mutableStateOf(false)}
+    val scope=rememberCoroutineScope()
+    val role=api.role.orEmpty()
+    fun open(name:String){page=name;message=""}
+    fun back(){when(page){
+        "write" -> open("mine")
+        "register" -> open("login")
+        else -> exit()
+    }}
+    BackHandler{back()}
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()){
+        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
+            TextButton(onClick={back()}){Text(if(page=="write"||page=="register")"‹ Back" else "‹ Reader")}
+            Text("Control room",Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=17.sp)
+            if(page!="login"&&page!="register")TextButton(enabled=!busy,onClick={
+                busy=true
+                scope.launch {
+                    runCatching{api.request("/auth/logout","POST")}
+                    api.token=null;api.role=null;api.email=null;draft=null;open("login");busy=false
+                }
+            }){Text("Sign out")}
+        }
+        HorizontalDivider()
+        if(role.isNotEmpty()){
+            Text(role.replace('_',' ').uppercase()+"  ·  "+api.email,Modifier.padding(horizontal=18.dp,vertical=7.dp),fontSize=13.sp)
+            if(role!="super_admin" && page!="write") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                if(role.endsWith("editor")) FilterChip(page=="review",{open("review")},{Text("Review")})
+                FilterChip(page=="notices",{open("notices")},{Text("Notices")})
+                FilterChip(page=="mine",{open("mine")},{Text("My stories")})
+                FilterChip(false,{draft=null;open("write")},{Text("+ New story")})
+            }
+        }
+        if(message.isNotBlank())Text(message,Modifier.padding(14.dp),color=MaterialTheme.colorScheme.primary)
+        Box(Modifier.fillMaxWidth().weight(1f)){
+            when(page){
+                "notices" -> NoticeDesk(api)
+                "login"->{
+                    var email by remember {mutableStateOf("")}
+                    var password by remember {mutableStateOf("")}
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),verticalArrangement=Arrangement.spacedBy(15.dp)){
+                        Text("Newsroom sign in",fontSize=26.sp,fontWeight=FontWeight.Bold)
+                        Text("Sign in with your verified account. Your role determines which tools you can use.")
+                        OutlinedTextField(email,{email=it},Modifier.fillMaxWidth(),label={Text("Email")},singleLine=true)
+                        OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+                        Button(enabled=!busy && email.contains('@')&&password.isNotEmpty(),modifier=Modifier.fillMaxWidth(),onClick={
+                            busy=true
+                            scope.launch {
+                                try{
+                                    api.login(email.trim(),password)
+                                    open(if(api.role=="super_admin"||api.role.orEmpty().endsWith("editor"))"review" else "mine")
+                                }catch(e:java.io.IOException){message="Cannot reach the newsroom. Check the local server and USB connection."}
+                                catch(e:Exception){message=e.message.orEmpty()}
+                                finally{busy=false;password=""}
+                            }
+                        }){Text(if(busy)"Signing in…" else "Sign in")}
+                        TextButton(enabled=!busy,onClick={open("register")}){Text("Apply as a reporter")}
+                        if(BuildConfig.DEBUG) Text("Development edition • Staff access requires the connected local server.",fontSize=13.sp)
+                    }
+                }
+                "register"->Column(Modifier.verticalScroll(rememberScrollState())){
+                    ReporterRegistrationForm(api,{open("login");message="Application received. Wait for administrator verification."},{open("login")})
+                }
+                "review"->NewsroomScreen(api)
+                "write"->DraftDesk(api,draft){draft=null;open("mine");message="Draft saved. Send it for review when ready."}
+                "mine"->MyStories(api){draft=it;open("write")}
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyStories(api:NewsApi,edit:(JSONObject)->Unit) {
+    var articles by remember {mutableStateOf(listOf<JSONObject>())}
+    var message by remember {mutableStateOf("")}
+    var reload by remember {mutableIntStateOf(0)}
+    val scope=rememberCoroutineScope()
+    LaunchedEffect(reload){
+        try{
+            val a=JSONArray(api.request("/contributions"))
+            articles=List(a.length()){a.getJSONObject(it)}
+            message=if(articles.isEmpty())"No stories yet. Start with New story." else ""
+        }catch(e:Exception){message=e.message.orEmpty()}
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+        TextButton(onClick={reload++}){Text("Refresh submissions")}
+        if(message.isNotBlank())Text(message)
+        articles.forEach{s->
+            OutlinedCard(Modifier.fillMaxWidth()){
+                Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    Text(s.getString("status").uppercase()+" · "+s.getString("district"),color=MaterialTheme.colorScheme.primary)
+                    Text(s.getString("title"),fontWeight=FontWeight.Bold,fontSize=18.sp)
+                    Text(s.getString("summary"))
+                    if(s.optString("review_note").isNotBlank())Text("Editor · "+s.getString("review_note"))
+                    if(s.getString("status") in listOf("draft","returned")){
+                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            OutlinedButton(onClick={edit(s)}){Text("Edit")}
+                            Button(onClick={scope.launch{
+                                try{api.request("/contributions/"+s.getString("id")+"/submit","POST");reload++}
+                                catch(e:Exception){message=e.message.orEmpty()}
+                            }}){Text("Send for review")}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DraftDesk(api:NewsApi,story:JSONObject?,done:()->Unit){
+    val fields=linkedMapOf("title" to "Headline","summary" to "Summary","body" to "Full story","category" to "Category",
+        "district" to "District","municipality" to "Municipality (optional)","ward" to "Ward (optional)",
+        "lat" to "Public event latitude (optional)","lon" to "Public event longitude (optional)",
+        "event_time" to "Event date or time","source" to "Public source or attribution",
+        "references" to "Links · HTTPS URL | title","images" to "Photos · HTTPS URL | caption | alt text")
+    val places=listOf("municipality","lat","lon")
+    val data=remember{
+        mutableStateMapOf<String,String>().apply{
+            fields.keys.forEach{k->
+                val obj=if(k in places)story?.optJSONObject("place") else story
+                val a=story?.optJSONArray(k)
+                this[k]=if(a!=null)List(a.length()){i->
+                    val row=a.getJSONObject(i)
+                    val keys=if(k=="images")listOf("url","caption","alt")else listOf("url","title")
+                    keys.joinToString(" | "){row.optString(it)}
+                }.joinToString("\n") else if(obj==null||obj.isNull(k))"" else obj.optString(k)
+            }
+        }
+    }
+    var ne by remember{mutableStateOf(story?.optString("language")=="ne")}
+    var busy by remember{mutableStateOf(false)}
+    var message by remember{mutableStateOf("")}
+    val scope=rememberCoroutineScope()
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Text(if(story==null)"New story" else "Edit draft",fontSize=22.sp,fontWeight=FontWeight.Bold)
+        Text("Add coordinates only for public places. Use one link per line. Optional links and images must use HTTPS.")
+        if(!story?.optString("review_note").isNullOrBlank())Text("Editor · "+story?.optString("review_note"))
+        Row(verticalAlignment=Alignment.CenterVertically){Switch(ne,{ne=it});Text(if(ne)" Nepali" else " English")}
+        fields.forEach{(k,label)->
+            OutlinedTextField(data[k].orEmpty(),{data[k]=it},Modifier.fillMaxWidth(),label={Text(label)},enabled=!busy,
+                minLines=when(k){"body"->5;"summary","images","references"->2;else->1})
+        }
+        if(message.isNotEmpty())Text(message,color=MaterialTheme.colorScheme.error)
+        Button(enabled=!busy,modifier=Modifier.fillMaxWidth(),onClick={
+            busy=true
+            scope.launch{
+                try{
+                    val payload=JSONObject().put("language",if(ne)"ne" else "en")
+                    val place=JSONObject()
+                    data.forEach{(k,v)->
+                        when(k){
+                            "lat","lon"-> if(v.isNotBlank())place.put(k,v.trim().toDouble())
+                            "municipality"->place.put(k,v)
+                            "images","references"->{
+                                val list=JSONArray()
+                                v.lines().filter{it.isNotBlank()}.forEach{line->
+                                    val parts=line.split('|').map{it.trim()}
+                                    val obj=JSONObject().put("url",parts.first())
+                                    if(k=="images")obj.put("caption",parts.getOrNull(1).orEmpty()).put("alt",parts.getOrNull(2)?:"News photograph")
+                                    else obj.put("title",parts.getOrNull(1)?:"Source")
+                                    list.put(obj)
+                                }
+                                payload.put(k,list)
+                            }
+                            else->payload.put(k,v)
+                        }
+                    }
+                    payload.put("place",place)
+                    api.request(if(story==null)"/contributions" else "/contributions/"+story.getString("id"),if(story==null)"POST" else "PUT",payload)
+                    done()
+                }catch(e:Exception){message=e.message.orEmpty()}finally{busy=false}
+            }
+        }){Text(if(busy)"Saving…" else "Save draft")}
+    }
+}
