@@ -168,7 +168,7 @@ class ReaderActivity : ComponentActivity() {
 private fun Reader(dark:Boolean,accent:Int,pickAccent:(Int)->Unit, theme: ()->Unit) {
     val context=LocalContext.current
     val prefs=remember { context.getSharedPreferences("preferences", Context.MODE_PRIVATE) }
-    var ne by remember { mutableStateOf(prefs.getBoolean("reader_np",false)) }
+    var ne by remember { mutableStateOf(prefs.getBoolean("reader_np",true)) }
     fun t(en:String,np:String)=if(ne) np else en
     var district by remember { mutableStateOf(prefs.getString("district","Kathmandu") ?: "Kathmandu") }
     var saved by remember { mutableStateOf(prefs.getStringSet("reader_saved", emptySet())!!.toSet()) }
@@ -302,37 +302,40 @@ private fun Reader(dark:Boolean,accent:Int,pickAccent:(Int)->Unit, theme: ()->Un
             key(item.id) { FullStory(item,ne,{selected=""}, {actions(item)}) }
         } else {
             Row(Modifier.fillMaxWidth().padding(horizontal=15.dp).heightIn(min=58.dp),verticalAlignment=Alignment.CenterVertically){
-                Row(Modifier.weight(1f).clickable{switchTab(0)},verticalAlignment=Alignment.CenterVertically){
-                    Icon(painterResource(R.drawable.au_mark),null,tint=colors.primary,modifier=Modifier.size(31.dp))
+                Row(Modifier.clickable{switchTab(0)},verticalAlignment=Alignment.CenterVertically){
+                    Icon(painterResource(R.drawable.au_mark),null,tint=colors.primary,modifier=Modifier.size(24.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Arko",fontWeight=FontWeight.ExtraBold,fontSize=23.sp,letterSpacing=(-1).sp,maxLines=1)
-                    Text("Update",fontWeight=FontWeight.ExtraBold,fontSize=23.sp,color=colors.primary,letterSpacing=(-1).sp,maxLines=1)
+                    Text("Arko",fontWeight=FontWeight.ExtraBold,fontSize=17.sp,letterSpacing=(-1).sp,maxLines=1)
+                    Text("Update",fontWeight=FontWeight.ExtraBold,fontSize=17.sp,color=colors.primary,letterSpacing=(-1).sp,maxLines=1)
                 }
-                MiniIcon(R.drawable.au_search,t("Search","खोज"),{page="search"})
-
-                TextButton(onClick={ne=!ne;prefs.edit().putBoolean("reader_np",ne).apply()}) {
-                    Text(t("नेपाली","English"),fontWeight=FontWeight.Bold,color=colors.onSurface,fontSize=15.sp)
+                Spacer(Modifier.width(8.dp))
+                val focus=androidx.compose.ui.platform.LocalFocusManager.current
+                val onSearch={focus.clearFocus();if(page!="home"||tab!=2)page="search"}
+                Row(Modifier.weight(1f).background(colors.surfaceVariant,CircleShape).padding(start=10.dp),verticalAlignment=Alignment.CenterVertically){
+                    androidx.compose.foundation.text.BasicTextField(query,{query=it},Modifier.weight(1f),singleLine=true,
+                        textStyle=androidx.compose.ui.text.TextStyle(color=colors.onSurface,fontSize=14.sp),
+                        keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),
+                        keyboardActions=androidx.compose.foundation.text.KeyboardActions(onSearch={onSearch()}),
+                        decorationBox={input->if(query.isEmpty())Text(if(tab==2&&page=="home")"सूचना, कार्यालय खोज्नुहोस्" else "समाचार, सूचना खोज्नुहोस्",fontSize=12.sp,maxLines=1,color=colors.onSurfaceVariant);input()})
+                    IconButton(onClick=onSearch,modifier=Modifier.size(40.dp).background(colors.primary,CircleShape)){
+                        Icon(painterResource(R.drawable.au_search),t("Search","खोज"),Modifier.size(19.dp),colors.onPrimary)
+                    }
                 }
             }
             HorizontalDivider()
             if(page=="home"){
                 Row(Modifier.fillMaxWidth().heightIn(min=48.dp),verticalAlignment=Alignment.CenterVertically) {
                     listOf(t("News","समाचार"),t("Local","स्थानीय"),t("Notice Board","सूचना पाटी")).forEachIndexed { n,label ->
-                        Box(Modifier.weight(1f).clickable { switchTab(n) }.padding(horizontal=3.dp),
+                        Box(Modifier.weight(1f).clickable { query=""; switchTab(n) }.padding(horizontal=3.dp),
                             contentAlignment=Alignment.Center){
                             Text(label,Modifier.padding(vertical=13.dp),color=if(tab==n)colors.primary else colors.onSurfaceVariant,fontSize=15.sp,fontWeight=FontWeight.Bold,maxLines=1)
                             if(tab==n) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth(.65f).height(3.dp).background(colors.primary))
                         }
                     }
+                    MiniIcon(if(dark)R.drawable.au_sun else R.drawable.au_moon,t("Dark mode","अँध्यारो मोड"),{theme()})
                 }
                 HorizontalDivider()
                 if(tab==0)Headlines(top.filter{it.raw.optString("scope","national")=="national" && (category.isEmpty()||it.category==category)}.map{it.headline(ne,open)},now,ne)
-                if(tab==0) Row(Modifier.fillMaxWidth().padding(horizontal=15.dp),verticalAlignment=Alignment.CenterVertically){
-                    val sections=listOf("")+all.map {it.category}.distinct()
-                    val sorts=listOf(t("Top stories","प्रमुख समाचार"),t("Latest","नयाँ"),t("For you","तपाईंका लागि"))
-                    Picker(sections.map {localName(it,ne).ifBlank{t("All news","सबै समाचार")}},sections.indexOf(category),Modifier.weight(1f),true){category=sections[it]}
-                    Picker(sorts,sort,Modifier.widthIn(max=165.dp)){sort=it}
-                }
             }
             Box(Modifier.weight(1f).widthIn(max=750.dp).fillMaxWidth()) {
                 when {
@@ -340,22 +343,10 @@ private fun Reader(dark:Boolean,accent:Int,pickAccent:(Int)->Unit, theme: ()->Un
                         Text(t("Profile","प्रोफाइल"),fontSize=27.sp,fontWeight=FontWeight.Bold)
                         if(BuildConfig.DEBUG) {
                             Button({openAccount("http://localhost:8031/#login")}){Text(t("Sign in · Web portal","लगइन · वेब पोर्टल"))}
-                            OutlinedButton({openAccount("http://127.0.0.1:8035/#login")}){Text(t("Test accounts & OTP","परीक्षण खाता र कोड"))}
+                            OutlinedButton({openAccount("http://localhost:8031/control/")}){Text(t("Control Room","नियन्त्रण कक्ष"))}
                             Text(t("Opens in your browser. Connect the laptop by USB for local testing.","स्थानीय परीक्षणका लागि ल्यापटपमा USB जोड्नुहोस्।"),color=colors.onSurfaceVariant)
                         }
                         Button({dlg=true}){Text(t("Settings","सेटिङहरू"))}
-                        Text(t("Color theme","रङ थिम"),fontWeight=FontWeight.Bold)
-                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            listOf(t("Red","रातो"),t("Blue","नीलो"),t("Teal","हरियो"),t("Purple","बैजनी")).forEachIndexed{i,name->
-                                Box(Modifier.weight(1f).heightIn(min=48.dp).background(accents[i],RoundedCornerShape(12.dp)).clickable{pickAccent(i)},contentAlignment=Alignment.Center){
-                                    Text((if(i==accent)"✓ " else "")+name,color=Color.White,fontSize=13.sp)
-                                }
-                            }
-                        }
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                            Text(t("Dark mode","अँध्यारो मोड"),Modifier.weight(1f)); Switch(dark,{theme()})
-                        }
-
                         OutlinedButton(onClick={refresh++},enabled=!busy){Text(if(busy)t("Updating…","लोड हुँदै")else t("Refresh edition","ताजा समाचार"))}
                         HorizontalDivider()
                         Text(t("Staff access","कर्मचारी प्रवेश"),fontWeight=FontWeight.Bold,fontSize=19.sp)
@@ -363,8 +354,8 @@ private fun Reader(dark:Boolean,accent:Int,pickAccent:(Int)->Unit, theme: ()->Un
                         Button(onClick={context.startActivity(Intent(context,StaffActivity::class.java))}){Text(t("Newsroom & admin","समाचार कक्ष र प्रशासन"))}
                     }
                     page!="home" -> Library(offices,notices,interests,district,page,all,ne,query,{query=it},saved,liked,favourites,{favourites=it},open,{switchTab(0)},{toggle(it,false)})
-                    tab==1 -> LocalStories(top,ne,district,municipality,ward,province,now,km,::setKm,nearby,::setNearby,{dlg=true},open)
-                    tab==2 -> Board(offices,notices,ne,district,municipality,ward,province,now,interests)
+                    tab==1 -> LocalStories(top,ne,district,municipality,ward,province,now,km,::setKm,nearby,::setNearby,{dlg=true},open,actions)
+                    tab==2 -> Board(query,offices,notices,ne,district,municipality,ward,province,now,interests)
                     feed.isEmpty() -> TextButton(onClick={category=""}){Text(t("Show all news","सबै समाचार"))}
                     else -> VerticalPager(pager,key={feed[it].id},modifier=Modifier.fillMaxSize()) { index ->
                         val s=feed[index]
@@ -388,13 +379,22 @@ private fun Reader(dark:Boolean,accent:Int,pickAccent:(Int)->Unit, theme: ()->Un
                     }
                 }
                 nav(R.drawable.au_home,t("Home","गृह"),page=="home"){if(page=="home")switchTab(0) else page="home"}
-                nav(R.drawable.au_search,t("Search","खोज"),page=="search"){page="search"}
                 nav(R.drawable.au_save,t("Saved","सङ्ग्रह"),page=="saved"){page="saved"}
                 nav(R.drawable.au_profile,t("Profile","प्रोफाइल"),page=="profile"){page="profile"}
             }
         }
     }
-    if(dlg) TownDialog(all,ne,district,municipality,ward,areas,km,nearby,interests,{dlg=false}) {d,m,w,k,byDistance,tags->
+    if(dlg) TownDialog(all,ne,district,municipality,ward,areas,km,nearby,interests,{dlg=false},{
+                        TextButton(onClick={ne=!ne;prefs.edit().putBoolean("reader_np",ne).apply()}){Text(if(ne)"Language · English" else "भाषा · नेपाली")}
+                        Text(t("Color theme","रङ थिम"),fontWeight=FontWeight.Bold)
+                        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                            listOf(t("Red","रातो"),t("Blue","नीलो"),t("Teal","हरियो"),t("Purple","बैजनी")).forEachIndexed{i,name->
+                                Box(Modifier.weight(1f).heightIn(min=48.dp).background(accents[i],RoundedCornerShape(12.dp)).clickable{pickAccent(i)},contentAlignment=Alignment.Center){
+                                    Text((if(i==accent)"✓ " else "")+name,color=Color.White,fontSize=13.sp)
+                                }
+                            }
+                        }
+                    }) {d,m,w,k,byDistance,tags->
         setKm(k);setNearby(byDistance);interests=tags;prefs.edit().putString("interests",tags).apply()
         district=d;municipality=m;ward=w
         prefs.edit().putString("district",d).putString("municipality",m).putString("ward",w).apply()
@@ -433,33 +433,30 @@ private fun Meta(s:ReadItem,ne:Boolean){
 @Composable
 private fun Cover(s: ReadItem, ne:Boolean, read:()->Unit, actions:@Composable ()->Unit) {
     val item=s.text(ne)
-    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal=18.dp)){
-        val short=maxHeight<515.dp
-        val photoHeight=(maxHeight * if(short).35f else .43f).coerceIn(110.dp,390.dp)
-        Column(Modifier.fillMaxSize().padding(vertical=14.dp)){
-            Column(Modifier.weight(1f).fillMaxWidth().clickable(onClick=read)){
-                Box(Modifier.fillMaxWidth().height(photoHeight)){
-                    Picture(s,Modifier.fillMaxSize())
-                    Text(localName(s.category,ne).uppercase(),Modifier.padding(13.dp)
-                        .background(Color(0xFFCF2039),RoundedCornerShape(5.dp)).padding(horizontal=10.dp,vertical=5.dp),
-                        color=Color.White,fontWeight=FontWeight.Bold,fontSize=12.sp,letterSpacing=0.6.sp,maxLines=1)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xff061327))){
+        val small=maxHeight<440.dp
+        AsyncImage(s.photo.ifBlank{null},s.alt,Modifier.fillMaxSize().clickable(onClick=read),contentScale=ContentScale.Crop,error=painterResource(R.drawable.au_mark))
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent,Color(0x20061327),Color(0xdb061327),Color(0xff061327)))))
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal=16.dp,vertical=12.dp)){
+            Column(Modifier.fillMaxWidth().clickable(onClick=read)){
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Icon(painterResource(R.drawable.au_pin),null,Modifier.size(16.dp),Color.White)
+                    Text(" "+localName(s.district,ne)+"   |   "+s.date(ne),fontSize=13.sp,color=Color.White)
                 }
-                Spacer(Modifier.height(if(short)10.dp else 17.dp))
-                Meta(s,ne)
-                Spacer(Modifier.height(8.dp))
-                Text(item.title,fontSize=if(short)22.sp else 29.sp,lineHeight=if(short)28.sp else if(ne)39.sp else 35.sp,
-                    fontWeight=FontWeight.Bold,fontFamily=FontFamily.Serif,maxLines=3,overflow=TextOverflow.Ellipsis)
-                Spacer(Modifier.height(9.dp))
-                Text(item.summary,fontSize=17.sp,lineHeight=26.sp,color=colors.onSurfaceVariant,overflow=TextOverflow.Ellipsis)
+                Text(androidx.compose.ui.text.buildAnnotatedString{
+                    append(item.title)
+                    addStyle(androidx.compose.ui.text.SpanStyle(color=Color(0xffffc657)),item.title.lastIndexOf(' ')+1,item.title.length)
+                },Modifier.padding(vertical=7.dp),color=Color.White,fontSize=if(small)20.sp else 25.sp,lineHeight=if(small)26.sp else 33.sp,fontWeight=FontWeight.ExtraBold,maxLines=3,overflow=TextOverflow.Ellipsis)
+                Text(item.summary,fontSize=15.sp,lineHeight=21.sp,color=Color.White,maxLines=if(small)2 else 3,overflow=TextOverflow.Ellipsis)
             }
-            Row(Modifier.fillMaxWidth().padding(top=8.dp),verticalAlignment=Alignment.CenterVertically){
-                Button(onClick=read,shape=RoundedCornerShape(13.dp),contentPadding=PaddingValues(horizontal=15.dp,vertical=12.dp)){
-                    Text(if(ne)"पूरा पढ्नुहोस्" else "Read story",fontSize=15.sp,fontWeight=FontWeight.Bold,maxLines=1)
-                    Spacer(Modifier.width(8.dp))
-                    Icon(painterResource(R.drawable.au_next),null,Modifier.size(18.dp))
+            Row(Modifier.fillMaxWidth().padding(top=10.dp),verticalAlignment=Alignment.CenterVertically){
+                Button(onClick=read,modifier=Modifier.weight(1f,false),contentPadding=PaddingValues(horizontal=12.dp)){
+                    Text(if(ne)"पूरा पढ्नुहोस् ›" else "Read story ›",fontSize=14.sp,maxLines=1)
                 }
-                Spacer(Modifier.weight(1f))
-                actions()
+                Spacer(Modifier.width(8.dp))
+                MaterialTheme(colorScheme=colors.copy(onSurface=Color.White)){
+                    actions()
+                }
             }
         }
     }
@@ -483,10 +480,6 @@ private fun Library(offices:List<OfficeEntry>,notices:List<JSONObject>,interests
         Text(if(search)t("Search news","समाचार खोज्नुहोस्") else t("Your library","तपाईंको सङ्ग्रह"),Modifier.padding(top=19.dp,bottom=13.dp),
             fontWeight=FontWeight.Bold,fontSize=26.sp)
         if(search){
-            OutlinedTextField(query,type,Modifier.fillMaxWidth(),shape=RoundedCornerShape(16.dp),singleLine=true,
-                placeholder={Text(t("Search topics or districts","विषय वा जिल्ला खोज्नुहोस्"))},
-                leadingIcon={Icon(painterResource(R.drawable.au_search),null,Modifier.size(22.dp))},
-                trailingIcon={if(query.isNotEmpty())MiniIcon(R.drawable.au_close,t("Clear","मेटाउनुहोस्"),{type("")})})
             Text(if(query.isBlank())t("Explore stories","समाचारहरू") else t("Results","नतिजा")+"  ·  "+(results.size+matches.size),
                 Modifier.padding(top=16.dp,bottom=4.dp),color=colors.onSurfaceVariant,fontWeight=FontWeight.SemiBold)
         } else {
@@ -611,36 +604,28 @@ private fun Headlines(top:List<StripItem>,now:Long,ne:Boolean) {
     val list=hot.ifEmpty{top.drop(1)+top.take(1)}
     if(list.isEmpty())return
     val pager=rememberPagerState{list.size}
-    var paused by rememberSaveable {mutableStateOf(false)}
-    LaunchedEffect(paused,pager.currentPage,list.size){
-        if(!paused && list.size>1) {
-            delay(5500)
-            if(pager.currentPage==list.lastIndex)pager.scrollToPage(0) else pager.animateScrollToPage(pager.currentPage+1)
+    LaunchedEffect(pager.currentPage,list.size){
+        if(list.size>1){
+            delay(10000)
+            pager.animateScrollToPage((pager.currentPage+1)%list.size)
         }
     }
     Row(Modifier.widthIn(max=750.dp).fillMaxWidth().padding(start=13.dp,end=13.dp,top=10.dp,bottom=3.dp)
         .background(colors.primaryContainer,RoundedCornerShape(11.dp)).padding(start=7.dp,end=4.dp,top=6.dp,bottom=6.dp),
         verticalAlignment=Alignment.CenterVertically){
         val alert=hot.isNotEmpty()
-        Text(if(alert)if(ne)"ब्रेकिङ" else "BREAKING" else if(ne)"शीर्ष खबर" else "HEADLINES",
-            Modifier.background(if(alert)Color(0xFFCC1D36) else Color.Transparent,RoundedCornerShape(4.dp)).padding(horizontal=4.dp,vertical=4.dp),
-            fontWeight=FontWeight.ExtraBold,fontSize=10.sp,color=if(alert)Color.White else colors.primary)
         HorizontalPager(pager,Modifier.weight(1f).height(50.dp),pageSpacing=8.dp){i->
             val s=list[i]
             Row(Modifier.fillMaxSize().clickable{s.go()},verticalAlignment=Alignment.CenterVertically){
+                Box(Modifier.width(82.dp).fillMaxHeight(),contentAlignment=Alignment.Center){
                 if(s.photo.isBlank()) Icon(painterResource(R.drawable.au_office),null,Modifier.size(30.dp),colors.primary)
                 else AsyncImage(s.photo.ifBlank{null},null,fallback=painterResource(R.drawable.au_mark),error=painterResource(R.drawable.au_mark),
-                    contentScale=ContentScale.Crop,modifier=Modifier.fillMaxWidth(.30f).fillMaxHeight().clip(RoundedCornerShape(6.dp)))
+                    contentScale=ContentScale.Crop,modifier=Modifier.fillMaxSize().clip(RoundedCornerShape(6.dp)))
+                if(alert)Text(if(ne)"ब्रेकिङ" else "BREAKING",Modifier.align(Alignment.TopStart).background(Color(0xffcf2039),RoundedCornerShape(4.dp)).padding(horizontal=4.dp),color=Color.White,fontSize=10.sp,lineHeight=14.sp)
+                }
                 Text(s.title,Modifier.padding(start=8.dp),fontSize=13.sp,lineHeight=16.sp,
                     fontWeight=FontWeight.Bold,maxLines=3,overflow=TextOverflow.Ellipsis)
             }
-        }
-        Column(Modifier.width(40.dp).height(49.dp).clickable{paused=!paused},horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-            Icon(painterResource(if(paused)R.drawable.au_play else R.drawable.au_pause),if(paused)"Play" else "Pause",Modifier.size(18.dp),colors.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)){repeat(minOf(3,list.size)){i->
-                Box(Modifier.size(6.dp).background(if(i==pager.currentPage%3)colors.primary else colors.onSurfaceVariant.copy(.32f),CircleShape))
-            }}
         }
     }
 }
@@ -653,7 +638,7 @@ private fun TownButton(d:String,m:String,w:String,ne:Boolean,province:String,cha
     }
 }
 @Composable
-private fun TownDialog(all:List<ReadItem>,ne:Boolean,district:String,municipality:String,ward:String,areas:JSONObject,km:Int,nearby:Boolean,interests:String,close:()->Unit,save:(String,String,String,Int,Boolean,String)->Unit) {
+private fun TownDialog(all:List<ReadItem>,ne:Boolean,district:String,municipality:String,ward:String,areas:JSONObject,km:Int,nearby:Boolean,interests:String,close:()->Unit,options:@Composable ()->Unit,save:(String,String,String,Int,Boolean,String)->Unit) {
     fun t(a:String,b:String)=if(ne)b else a
     var d by remember {mutableStateOf(district)}
     var m by remember {mutableStateOf(municipality)}
@@ -666,6 +651,7 @@ private fun TownDialog(all:List<ReadItem>,ne:Boolean,district:String,municipalit
     var tags by rememberSaveable {mutableStateOf(interests)}
     AlertDialog(onDismissRequest=close,title={Text(t("Settings","सेटिङहरू"))},text={
         Column(Modifier.verticalScroll(rememberScrollState())) {
+            options()
             OutlinedTextField(tags,{tags=it},Modifier.fillMaxWidth(),label={Text(t("Interests, comma separated","रुचि, अल्पविरामले छुट्याउनुहोस्"))},placeholder={Text("education, vote, cricket")})
             Text(t("Local news","स्थानीय समाचार"),Modifier.padding(top=12.dp))
             SwitchRow(listOf(t("Near me","मेरो नजिक"),t("My hometown","मेरो घर")),if(byDistance)0 else 1){byDistance=it==0}
@@ -701,7 +687,7 @@ private fun SwitchRow(values:List<String>,index:Int,small:Boolean=false,pick:(In
     }
 }
 @Composable
-private fun LocalStories(all:List<ReadItem>,ne:Boolean,d:String,m:String,w:String,province:String,now:Long,km:Int,setKm:(Int)->Unit,near:Boolean,setNear:(Boolean)->Unit,change:()->Unit,open:(ReadItem)->Unit){
+private fun LocalStories(all:List<ReadItem>,ne:Boolean,d:String,m:String,w:String,province:String,now:Long,km:Int,setKm:(Int)->Unit,near:Boolean,setNear:(Boolean)->Unit,change:()->Unit,open:(ReadItem)->Unit,actions:@Composable (ReadItem)->Unit){
     fun t(a:String,b:String)=if(ne)b else a
     val context=LocalContext.current
     val manager=remember{context.getSystemService(Context.LOCATION_SERVICE) as LocationManager}
@@ -734,38 +720,13 @@ private fun LocalStories(all:List<ReadItem>,ne:Boolean,d:String,m:String,w:Strin
             (w.isBlank()||it.ward.isBlank()||it.ward==w)}
     Column(Modifier.fillMaxSize()){
     Headlines(mapped.filter{it.raw.optString("scope","local")=="local"}.map{it.headline(ne,open)},now,ne)
-    LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(horizontal=16.dp)){
-        item {
-            TownButton(d,m,w,ne,province,change)
-            SwitchRow(listOf(t("Near me","मेरो नजिक"),t("My hometown","मेरो घर")),if(near)0 else 1){
-                requesting=false;setNear(it==0)
-                if(near&&it==0){point=null;permission.launch(android.Manifest.permission.ACCESS_COARSE_LOCATION)}
-            }
-            if(near){
-                SwitchRow(distances.map{"$it "+t("km","कि.मि.")},radius,true){setKm(distances[it])}
-                Text(when{
-                    requesting->t("Finding your location…","स्थान खोजिँदैछ…")
-                    point==null->t("Location unavailable. Allow approximate location and retry Near me, or use My hometown.","स्थान उपलब्ध छैन। अनुमति दिनुहोस् वा मेरो घर छान्नुहोस्।")
-                    else->t("Approximate distances. Your location stays on this device.","अनुमानित दूरी। तपाईंको स्थान यहीँ रहन्छ।")
-                },fontSize=13.sp,color=colors.onSurfaceVariant)
-            }
-            if(mapped.isEmpty()&&(!near||point!=null)) Text(t("No local stories here. Try another area or radius.","समाचार छैन। क्षेत्र वा दायरा परिवर्तन गर्नुहोस्।"),Modifier.padding(vertical=22.dp))
-        }
-        items(mapped,key={it.id}){s->
-            val first=s==mapped.first()
-            val desc=if(near)"≈ %.1f ".format(Locale.ENGLISH,s.distance(point))+t("km away","कि.मि. टाढा") else localName(s.municipality.ifBlank{s.district},ne)+" · "+s.date(ne)
-            Column(Modifier.fillMaxWidth().clickable{open(s)}.padding(vertical=10.dp)) {
-                if(first)Picture(s,Modifier.fillMaxWidth().aspectRatio(2.25f))
-                Row(Modifier.padding(top=5.dp),verticalAlignment=Alignment.CenterVertically){
-                    if(!first){Picture(s,Modifier.width(108.dp).height(76.dp));Spacer(Modifier.width(12.dp))}
-                    Column {
-                        Text(s.text(ne).title,fontFamily=if(first)FontFamily.Serif else FontFamily.Default,fontWeight=FontWeight.Bold,
-                            fontSize=if(first)23.sp else 16.sp,lineHeight=if(first)29.sp else 21.sp)
-                        Text(desc,fontSize=13.sp,color=colors.onSurfaceVariant)
-                    }
-                }
-            }
-            HorizontalDivider()
+    if(mapped.isEmpty()){
+        TextButton(change){Text(if(requesting)t("Finding location…","स्थान खोजिँदैछ…") else t("No local stories · Change area","स्थानीय समाचार छैन · क्षेत्र बदल्नुहोस्"))}
+    }else{
+        val localPager=rememberPagerState{mapped.size}
+        VerticalPager(localPager,Modifier.weight(1f),key={mapped[it].id}){index->
+            val story=mapped[index]
+            Cover(story,ne,{open(story)},{actions(story)})
         }
     }
 }
@@ -871,9 +832,9 @@ private fun filteredNotices(notices:List<JSONObject>,query:String,d:String,m:Str
 }
 
 @Composable
-private fun Board(offices:List<OfficeEntry>,notices:List<JSONObject>,ne:Boolean,d:String,m:String,w:String,province:String,now:Long,interests:String) {
+private fun Board(query:String,offices:List<OfficeEntry>,notices:List<JSONObject>,ne:Boolean,d:String,m:String,w:String,province:String,now:Long,interests:String) {
     fun t(a:String,b:String)=if(ne)b else a
-    var query by rememberSaveable(d,m,w){mutableStateOf("")}
+
     val shown=filteredNotices(notices,query,d,m,w,province,interests)
     val links=officeMatches(offices,query,d)
     val uri=LocalUriHandler.current
@@ -906,12 +867,6 @@ private fun Board(offices:List<OfficeEntry>,notices:List<JSONObject>,ne:Boolean,
         item {
 
 
-
-
-            OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),singleLine=true,shape=RoundedCornerShape(14.dp),
-                placeholder={Text(t("Search notices, places or offices","सूचना, ठाउँ वा कार्यालय खोज्नुहोस्"),maxLines=1)},
-                leadingIcon={Icon(painterResource(R.drawable.au_search),null,Modifier.size(20.dp))},
-                trailingIcon={if(query.isNotEmpty())MiniIcon(R.drawable.au_close,t("Clear","मेटाउनुहोस्"),{query=""})})
 
 
             if(shown.isEmpty()&&links.isEmpty())Text(
