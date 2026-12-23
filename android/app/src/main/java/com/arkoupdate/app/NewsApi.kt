@@ -47,6 +47,14 @@ class NewsApi {
     var email: String? = null
     private var googleChallenge: String? = null
     private var googleTransfer: String? = null
+    private var readerCookie: String? = null
+    private fun rememberReaderCookie(connection: HttpURLConnection) {
+        connection.headerFields.entries.firstOrNull { it.key?.equals("Set-Cookie", true) == true }
+            ?.value.orEmpty().forEach { header ->
+                val pair = header.substringBefore(';')
+                if (pair.startsWith("arko_reader=")) readerCookie = pair
+            }
+    }
     private suspend fun googleRequest(path: String, body: JSONObject = JSONObject()): JSONObject = withContext(Dispatchers.IO) {
         val connection = URI(ApiEndpoint.baseUrl + path).toURL().openConnection() as HttpURLConnection
         try {
@@ -69,6 +77,7 @@ class NewsApi {
                     "arko_transfer" -> googleTransfer = pair
                 }
             }
+            rememberReaderCookie(connection)
             val code = connection.responseCode
             val text = (if(code in 200..299) connection.inputStream else connection.errorStream)
                 ?.bufferedReader()?.use { it.readText() }.orEmpty()
@@ -138,6 +147,7 @@ class NewsApi {
                 val data = JSONObject().put("email", identifier).put("password", password).toString()
                 connection.outputStream.use { it.write(data.toByteArray(Charsets.UTF_8)) }
                 val code = connection.responseCode
+                rememberReaderCookie(connection)
                 val text = (if(code in 200..299) connection.inputStream else connection.errorStream)
                     ?.bufferedReader()?.use { it.readText() }.orEmpty()
                 if(code !in 200..299) throw IllegalStateException(
@@ -151,6 +161,60 @@ class NewsApi {
     suspend fun registerReporter(email: String, password: String, displayName: String, district: String, organization: String) {
         request("/auth/register", "POST", JSONObject().put("email", email).put("password", password)
             .put("display_name", displayName).put("district", district).put("organization", organization))
+    }
+    suspend fun readerRequest(path: String): JSONObject = withContext(Dispatchers.IO) {
+        val connection = URI(ApiEndpoint.baseUrl + path).toURL().openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 10000; connection.readTimeout = 15000
+            connection.setRequestProperty("X-Arko-Reader", "1")
+            readerCookie?.let { connection.setRequestProperty("Cookie", it) }
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) throw IllegalStateException("Request failed ($code)")
+            JSONObject(body)
+        } finally { connection.disconnect() }
+    }
+    suspend fun roleAgreement(roleName: String): JSONObject = withContext(Dispatchers.IO) {
+        val connection = URI(ApiEndpoint.baseUrl + "/agreements/role/en?role=${encode(roleName)}")
+            .toURL().openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 10000; connection.readTimeout = 15000
+            check(connection.responseCode == 200) { "Could not load agreement" }
+            JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        } finally { connection.disconnect() }
+    }
+    suspend fun applyForRole(roleName: String, address: String, purpose: String,
+                             photo: ByteArray, filename: String, version: String): JSONObject = withContext(Dispatchers.IO) {
+        require(photo.isNotEmpty() && photo.size <= 5 * 1024 * 1024) { "Document must be 5 MB or smaller" }
+        val boundary = "Arko" + java.util.UUID.randomUUID()
+        val connection = URI(ApiEndpoint.baseUrl + "/reader-auth/apply").toURL().openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"; connection.doOutput = true
+            connection.connectTimeout = 10000; connection.readTimeout = 30000
+            connection.setRequestProperty("X-Arko-Reader", "1")
+            readerCookie?.let { connection.setRequestProperty("Cookie", it) }
+            connection.setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            connection.outputStream.use { out ->
+                fun field(name: String, value: String) {
+                    out.write("--$boundary\r\nContent-Disposition: form-data; name=\"$name\"\r\n\r\n$value\r\n".toByteArray())
+                }
+                field("role", roleName); field("address", address); field("purpose", purpose)
+                field("accepted", "yes"); field("terms_language", "en"); field("terms_version", version)
+                val safeName = filename.replace(Regex("[^A-Za-z0-9._-]"), "_").take(80)
+                val mime = when (safeName.substringAfterLast('.', "").lowercase()) {
+                    "pdf" -> "application/pdf"; "png" -> "image/png"; else -> "image/jpeg"
+                }
+                out.write("--$boundary\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"$safeName\"\r\nContent-Type: $mime\r\n\r\n".toByteArray())
+                out.write(photo); out.write("\r\n--$boundary--\r\n".toByteArray())
+            }
+            val code = connection.responseCode
+            val body = (if (code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) throw IllegalStateException(
+                runCatching { JSONObject(body).getString("detail") }.getOrDefault("Application failed ($code)"))
+            JSONObject(body)
+        } finally { connection.disconnect() }
     }
     suspend fun upload(id: String, bytes: ByteArray, filename: String) = withContext(Dispatchers.IO) {
         require(bytes.size <= 20 * 1024 * 1024) { "Audio must be 20 MB or smaller" }

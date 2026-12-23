@@ -2,6 +2,8 @@ package com.arkoupdate.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -55,6 +57,7 @@ private fun StaffDesk(exit:()->Unit) {
     fun open(name:String){page=name;message=""}
     fun back(){when(page){
         "write" -> open("mine")
+        "apply" -> open("reader")
         "register", "google_finish" -> open("login")
         else -> exit()
     }}
@@ -162,15 +165,121 @@ private fun StaffDesk(exit:()->Unit) {
                 "register"->Column(Modifier.verticalScroll(rememberScrollState())){
                     ReporterRegistrationForm(api,{open("login");message="Application received. Wait for administrator verification."},{open("login")})
                 }
-                "reader" -> Column(Modifier.fillMaxSize().padding(22.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-                    Text("Signed in as ${api.email.orEmpty()}",fontWeight=FontWeight.Bold)
-                    Text("Reader account",color=MaterialTheme.colorScheme.onSurfaceVariant)
-                }
+        "reader" -> ReaderRoleEntry(api, { open("apply") })
+        "apply" -> RoleApplicationForm(api, { open("reader") })
                 "review"->NewsroomScreen(api)
                 "write"->DraftDesk(api,draft){draft=null;open("mine");message="Draft saved. Send it for review when ready."}
                 "mine"->MyStories(api){draft=it;open("write")}
             }
         }
+    }
+}
+
+@Composable
+private fun ReaderRoleEntry(api: NewsApi, apply: () -> Unit) {
+    var application by remember { mutableStateOf<JSONObject?>(null) }
+    var message by remember { mutableStateOf("") }
+    LaunchedEffect(api.email) {
+        try { application = api.readerRequest("/reader-auth/me").optJSONObject("application") }
+        catch (e: Exception) { message = e.message.orEmpty() }
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Signed in as ${api.email.orEmpty()}", fontWeight = FontWeight.Bold)
+        Text("Reader account", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val pending = application?.optString("status") == "pending"
+        if (pending) {
+            Text("Your ${application?.optString("role")?.replace('_',' ')} application is awaiting Super Admin review.")
+        } else {
+            Text("Apply for a newsroom role to submit news or notices. A Super Admin reviews your identity before giving access.")
+            Button(onClick = apply, modifier = Modifier.fillMaxWidth()) { Text("Request a newsroom role") }
+        }
+        if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
+private fun RoleApplicationForm(api: NewsApi, done: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val roles = listOf("contributor", "reporter", "editor", "senior_editor")
+    var roleName by remember { mutableStateOf("contributor") }
+    var roleMenu by remember { mutableStateOf(false) }
+    var address by remember { mutableStateOf("") }
+    var purpose by remember { mutableStateOf("") }
+    var document by remember { mutableStateOf<android.net.Uri?>(null) }
+    var agreement by remember { mutableStateOf<JSONObject?>(null) }
+    var showAgreement by remember { mutableStateOf(false) }
+    var accepted by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { document = it }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)) {
+        Text("Request a newsroom role", fontSize = 23.sp, fontWeight = FontWeight.Bold)
+        Text("A Super Admin reviews your application before Control Room access is granted.")
+        Box {
+            OutlinedButton(onClick = { roleMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Role: ${roleName.replace('_',' ')}")
+            }
+            DropdownMenu(roleMenu, onDismissRequest = { roleMenu = false }) {
+                roles.forEach { choice -> DropdownMenuItem(text = { Text(choice.replace('_',' ')) }, onClick = {
+                    roleName = choice; agreement = null; accepted = false; roleMenu = false
+                }) }
+            }
+        }
+        OutlinedTextField(address, { address = it }, Modifier.fillMaxWidth(),
+            label = { Text("Address") }, singleLine = true)
+        OutlinedButton(onClick = { picker.launch("*/*") }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (document == null) "Choose citizenship document (PDF, JPG or PNG)" else "Document selected")
+        }
+        Text("Only a Super Admin can review this document. Maximum 5 MB.", fontSize = 12.sp)
+        OutlinedTextField(purpose, { purpose = it }, Modifier.fillMaxWidth(),
+            label = { Text("Purpose") }, minLines = 3)
+        OutlinedButton(enabled = !busy, onClick = {
+            busy = true
+            scope.launch {
+                try { agreement = api.roleAgreement(roleName); showAgreement = true }
+                catch (e: Exception) { message = e.message.orEmpty() }
+                finally { busy = false }
+            }
+        }) { Text("Read role agreement") }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = accepted, onCheckedChange = { if (it) showAgreement = true else accepted = false })
+            Text("I have read and agree to the terms")
+        }
+        if (message.isNotBlank()) Text(message, color = MaterialTheme.colorScheme.error)
+        Button(enabled = !busy && accepted && agreement != null && document != null &&
+            address.trim().length >= 3 && purpose.trim().length >= 3,
+            onClick = {
+                busy = true
+                scope.launch {
+                    try {
+                        val uri = document ?: error("Choose a document")
+                        val mime = context.contentResolver.getType(uri).orEmpty()
+                        require(mime in listOf("application/pdf", "image/jpeg", "image/png")) {
+                            "Choose a PDF, JPG or PNG file"
+                        }
+                        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+                            ?: error("Could not read document")
+                        val extension = when (mime) { "application/pdf" -> "pdf"; "image/png" -> "png"; else -> "jpg" }
+                        api.applyForRole(roleName, address.trim(), purpose.trim(), bytes,
+                            "citizenship.$extension", agreement?.getString("version") ?: error("Read agreement"))
+                        done()
+                    } catch (e: Exception) { message = e.message.orEmpty() }
+                    finally { busy = false }
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text(if (busy) "Sending…" else "Send application") }
+    }
+    if (showAgreement && agreement != null) {
+        val terms = agreement?.optJSONArray("text") ?: JSONArray()
+        AlertDialog(onDismissRequest = { showAgreement = false },
+            title = { Text("Role agreement") },
+            text = { Column(Modifier.verticalScroll(rememberScrollState())) {
+                for (i in 0 until terms.length()) Text(terms.optString(i) + "\n")
+            } },
+            confirmButton = { TextButton(onClick = { accepted = true; showAgreement = false }) { Text("I agree") } },
+            dismissButton = { TextButton(onClick = { showAgreement = false }) { Text("Back") } })
     }
 }
 
