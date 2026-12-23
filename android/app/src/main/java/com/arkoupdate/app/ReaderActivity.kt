@@ -311,14 +311,14 @@ private fun Reader(dark:Boolean,accent:Int,pickAccent:(Int)->Unit, theme: ()->Un
                 Spacer(Modifier.width(8.dp))
                 val focus=androidx.compose.ui.platform.LocalFocusManager.current
                 val onSearch={focus.clearFocus();if(page!="home"||tab!=2)page="search"}
-                Row(Modifier.weight(1f).background(colors.surfaceVariant,CircleShape).padding(start=10.dp),verticalAlignment=Alignment.CenterVertically){
+                Row(Modifier.weight(1f).widthIn(max=190.dp).background(colors.surfaceVariant,CircleShape).padding(start=8.dp),verticalAlignment=Alignment.CenterVertically){
                     androidx.compose.foundation.text.BasicTextField(query,{query=it},Modifier.weight(1f),singleLine=true,
                         textStyle=androidx.compose.ui.text.TextStyle(color=colors.onSurface,fontSize=14.sp),
                         keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),
                         keyboardActions=androidx.compose.foundation.text.KeyboardActions(onSearch={onSearch()}),
                         decorationBox={input->if(query.isEmpty())Text(if(tab==2&&page=="home")"सूचना, कार्यालय खोज्नुहोस्" else "समाचार, सूचना खोज्नुहोस्",fontSize=12.sp,maxLines=1,color=colors.onSurfaceVariant);input()})
-                    IconButton(onClick=onSearch,modifier=Modifier.size(40.dp).background(colors.primary,CircleShape)){
-                        Icon(painterResource(R.drawable.au_search),t("Search","खोज"),Modifier.size(19.dp),colors.onPrimary)
+                    IconButton(onClick=onSearch,modifier=Modifier.size(34.dp).background(colors.primary,CircleShape)){
+                        Icon(painterResource(R.drawable.au_search),t("Search","खोज"),Modifier.size(17.dp),colors.onPrimary)
                     }
                 }
             }
@@ -609,7 +609,7 @@ private fun Headlines(top:List<StripItem>,now:Long,ne:Boolean) {
     val pager=rememberPagerState{list.size}
     LaunchedEffect(pager.currentPage,list.size){
         if(list.size>1){
-            delay(8000)
+            delay(3000)
             pager.animateScrollToPage((pager.currentPage+1)%list.size)
         }
     }
