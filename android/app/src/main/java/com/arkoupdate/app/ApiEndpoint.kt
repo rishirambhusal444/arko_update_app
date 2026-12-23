@@ -3,7 +3,7 @@ package com.arkoupdate.app
 import android.os.Build
 
 object ApiEndpoint {
-    private const val EMULATOR_URL = "http://10.0.2.2:8031"
+    private const val EMULATOR_URL = "https://arko-update-newsroom.onrender.com"
 
     val baseUrl: String by lazy {
         if (isEmulator()) EMULATOR_URL else BuildConfig.API_URL

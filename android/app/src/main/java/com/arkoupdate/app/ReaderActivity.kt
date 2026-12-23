@@ -341,11 +341,20 @@ private fun Reader(dark:Boolean,accent:Int,pickAccent:(Int)->Unit, theme: ()->Un
                 when {
                     page=="profile" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
                         Text(t("Profile","प्रोफाइल"),fontSize=27.sp,fontWeight=FontWeight.Bold)
-                        Button({openAccount("https://arko-update-newsroom.onrender.com/#login")},Modifier.fillMaxWidth()){
+                        Spacer(Modifier.height(22.dp))
+                        Text(t("Guest","पाहुना"),Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,fontSize=24.sp,fontWeight=FontWeight.Bold)
+                        Text(t("Sign in to access your account","आफ्नो खाता प्रयोग गर्न लगइन गर्नुहोस्"),Modifier.fillMaxWidth(),textAlign=androidx.compose.ui.text.style.TextAlign.Center,color=colors.onSurfaceVariant)
+                        Spacer(Modifier.height(10.dp))
+                        Button({context.startActivity(Intent(context,StaffActivity::class.java))},Modifier.fillMaxWidth()){
                             Text(t("Sign in","लगइन गर्नुहोस्"))
                         }
-                        Button({dlg=true}){Text(t("Settings","सेटिङहरू"))}
-                        OutlinedButton(onClick={refresh++},enabled=!busy){Text(if(busy)t("Updating…","लोड हुँदै")else t("Refresh edition","ताजा समाचार"))}
+                        HorizontalDivider()
+                        OutlinedButton(onClick={page="saved"},modifier=Modifier.fillMaxWidth()){
+                            Text(t("Saved (${saved.size})  ›","सुरक्षित (${saved.size})  ›"))
+                        }
+                        OutlinedButton(onClick={dlg=true},modifier=Modifier.fillMaxWidth()){
+                            Text(t("Settings  ›","सेटिङहरू  ›"))
+                        }
                     }
                     page!="home" -> Library(offices,notices,interests,district,page,all,ne,query,{query=it},saved,liked,favourites,{favourites=it},open,{switchTab(0)},{toggle(it,false)})
                     tab==1 -> LocalStories(top,ne,district,municipality,ward,province,now,km,::setKm,nearby,::setNearby,{dlg=true},open,actions)

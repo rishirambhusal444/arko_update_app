@@ -54,7 +54,7 @@ private fun StaffDesk(exit:()->Unit) {
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()){
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
             TextButton(onClick={back()}){Text(if(page=="write"||page=="register")"‹ Back" else "‹ Reader")}
-            Text("Control room",Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=17.sp)
+            Text(if(page=="login") "Sign in" else if(page=="reader") "Profile" else "Control room",Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=17.sp)
             if(page!="login"&&page!="register")TextButton(enabled=!busy,onClick={
                 busy=true
                 scope.launch {
@@ -66,7 +66,7 @@ private fun StaffDesk(exit:()->Unit) {
         HorizontalDivider()
         if(role.isNotEmpty()){
             Text(role.replace('_',' ').uppercase()+"  ·  "+api.email,Modifier.padding(horizontal=18.dp,vertical=7.dp),fontSize=13.sp)
-            if(role!="super_admin" && page!="write") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+            if(role!="reader" && role!="super_admin" && page!="write") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
                 if(role.endsWith("editor")) FilterChip(page=="review",{open("review")},{Text("Review")})
                 FilterChip(page=="notices",{open("notices")},{Text("Notices")})
                 FilterChip(page=="mine",{open("mine")},{Text("My stories")})
@@ -81,27 +81,34 @@ private fun StaffDesk(exit:()->Unit) {
                     var email by remember {mutableStateOf("")}
                     var password by remember {mutableStateOf("")}
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),verticalArrangement=Arrangement.spacedBy(15.dp)){
-                        Text("Newsroom sign in",fontSize=26.sp,fontWeight=FontWeight.Bold)
-                        Text("Sign in with your verified account. Your role determines which tools you can use.")
-                        OutlinedTextField(email,{email=it},Modifier.fillMaxWidth(),label={Text("Email")},singleLine=true)
+                        Text("Arko Update",fontSize=26.sp,fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
+                        Text("Sign in to your account")
+                        OutlinedTextField(email,{email=it},Modifier.fillMaxWidth(),label={Text("Username or email")},singleLine=true)
                         OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation())
-                        Button(enabled=!busy && email.contains('@')&&password.isNotEmpty(),modifier=Modifier.fillMaxWidth(),onClick={
+                        Button(enabled=!busy && email.isNotBlank()&&password.isNotEmpty(),modifier=Modifier.fillMaxWidth(),onClick={
                             busy=true
                             scope.launch {
                                 try{
-                                    api.login(email.trim(),password)
-                                    open(if(api.role=="super_admin"||api.role.orEmpty().endsWith("editor"))"review" else "mine")
-                                }catch(e:java.io.IOException){message="Cannot reach the newsroom. Check the local server and USB connection."}
+                                    try { api.login(email.trim(),password) }
+                                    catch (e: IllegalStateException) {
+                                        if(e.message?.contains("Invalid credentials") != true) throw e
+                                        api.loginReader(email.trim(),password)
+                                    }
+                                    open(if(api.role=="reader") "reader" else if(api.role=="super_admin"||api.role.orEmpty().endsWith("editor"))"review" else "mine")
+                                }catch(e:java.io.IOException){message="Cannot reach the newsroom. Check your internet connection."}
                                 catch(e:Exception){message=e.message.orEmpty()}
                                 finally{busy=false;password=""}
                             }
                         }){Text(if(busy)"Signing in…" else "Sign in")}
-                        TextButton(enabled=!busy,onClick={open("register")}){Text("Apply as a reporter")}
-                        if(BuildConfig.DEBUG) Text("Development edition • Staff access requires the connected local server.",fontSize=13.sp)
+                        Text("Google sign-in and account recovery are available in the web edition.",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 "register"->Column(Modifier.verticalScroll(rememberScrollState())){
                     ReporterRegistrationForm(api,{open("login");message="Application received. Wait for administrator verification."},{open("login")})
+                }
+                "reader" -> Column(Modifier.fillMaxSize().padding(22.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+                    Text("Signed in as ${api.email.orEmpty()}",fontWeight=FontWeight.Bold)
+                    Text("Reader account",color=MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 "review"->NewsroomScreen(api)
                 "write"->DraftDesk(api,draft){draft=null;open("mine");message="Draft saved. Send it for review when ready."}

@@ -73,6 +73,29 @@ class NewsApi {
         check(j.getBoolean("verified")) { "This account is awaiting newsroom verification." }
         token = j.getString("token"); role = j.getString("role"); this.email = j.getString("email")
     }
+    suspend fun loginReader(identifier: String, password: String) {
+        val response = withContext(Dispatchers.IO) {
+            val connection = URI(ApiEndpoint.baseUrl + "/reader-auth/login").toURL().openConnection() as HttpURLConnection
+            try {
+                connection.requestMethod = "POST"
+                connection.connectTimeout = 10000
+                connection.readTimeout = 15000
+                connection.doOutput = true
+                connection.setRequestProperty("Content-Type", "application/json")
+                connection.setRequestProperty("X-Arko-Reader", "1")
+                val data = JSONObject().put("email", identifier).put("password", password).toString()
+                connection.outputStream.use { it.write(data.toByteArray(Charsets.UTF_8)) }
+                val code = connection.responseCode
+                val text = (if(code in 200..299) connection.inputStream else connection.errorStream)
+                    ?.bufferedReader()?.use { it.readText() }.orEmpty()
+                if(code !in 200..299) throw IllegalStateException(
+                    runCatching { JSONObject(text).getString("detail") }.getOrDefault("Sign in failed ($code)"))
+                JSONObject(text)
+            } finally { connection.disconnect() }
+        }
+        role = "reader"
+        email = response.optString("email", identifier)
+    }
     suspend fun registerReporter(email: String, password: String, displayName: String, district: String, organization: String) {
         request("/auth/register", "POST", JSONObject().put("email", email).put("password", password)
             .put("display_name", displayName).put("district", district).put("organization", organization))

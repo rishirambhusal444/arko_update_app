@@ -9,13 +9,13 @@ android {
         applicationId = "com.arkoupdate.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "0.5.3"
+        versionCode = 12
+        versionName = "0.5.4"
     }
     sourceSets["main"].assets.srcDir("../../web/dist")
     buildTypes {
-        debug { buildConfigField("String", "API_URL", "\"http://127.0.0.1:8031\"") }
-        release { buildConfigField("String", "API_URL", "\"https://api.example.invalid\"") }
+        debug { buildConfigField("String", "API_URL", "\"https://arko-update-newsroom.onrender.com\"") }
+        release { buildConfigField("String", "API_URL", "\"https://arko-update-newsroom.onrender.com\"") }
     }
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
