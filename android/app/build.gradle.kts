@@ -9,8 +9,8 @@ android {
         applicationId = "com.arkoupdate.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 13
-        versionName = "0.5.5"
+        versionCode = 14
+        versionName = "0.5.6"
     }
     sourceSets["main"].assets.srcDir("../../web/dist")
     buildTypes {
