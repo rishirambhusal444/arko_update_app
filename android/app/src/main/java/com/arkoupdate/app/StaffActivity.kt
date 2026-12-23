@@ -5,6 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -21,6 +24,8 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 
 class StaffActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState:Bundle?) {
@@ -42,20 +47,23 @@ private fun StaffDesk(exit:()->Unit) {
     var message by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf<JSONObject?>(null) }
     var busy by remember {mutableStateOf(false)}
+    var googleNext by remember { mutableStateOf("") }
+    var googleEmail by remember { mutableStateOf("") }
+    val context=androidx.compose.ui.platform.LocalContext.current
     val scope=rememberCoroutineScope()
     val role=api.role.orEmpty()
     fun open(name:String){page=name;message=""}
     fun back(){when(page){
         "write" -> open("mine")
-        "register" -> open("login")
+        "register", "google_finish" -> open("login")
         else -> exit()
     }}
     BackHandler{back()}
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()){
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically){
             TextButton(onClick={back()}){Text(if(page=="write"||page=="register")"‹ Back" else "‹ Reader")}
-            Text(if(page=="login") "Sign in" else if(page=="reader") "Profile" else "Control room",Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=17.sp)
-            if(page!="login"&&page!="register")TextButton(enabled=!busy,onClick={
+            Text(if(page=="login"||page=="google_finish") "Sign in" else if(page=="reader") "Profile" else "Control room",Modifier.weight(1f),fontWeight=FontWeight.Bold,fontSize=17.sp)
+            if(page!="login"&&page!="register"&&page!="google_finish")TextButton(enabled=!busy,onClick={
                 busy=true
                 scope.launch {
                     runCatching{api.request("/auth/logout","POST")}
@@ -100,7 +108,55 @@ private fun StaffDesk(exit:()->Unit) {
                                 finally{busy=false;password=""}
                             }
                         }){Text(if(busy)"Signing in…" else "Sign in")}
-                        Text("Google sign-in and account recovery are available in the web edition.",fontSize=13.sp,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedButton(enabled=!busy,modifier=Modifier.fillMaxWidth(),onClick={
+                            busy=true
+                            scope.launch {
+                                try {
+                                    val challenge=api.googleStart()
+                                    val option=GetSignInWithGoogleOption.Builder(challenge.getString("client_id"))
+                                        .setNonce(challenge.getString("nonce")).build()
+                                    val request=GetCredentialRequest.Builder().addCredentialOption(option).build()
+                                    val credential=CredentialManager.create(context).getCredential(context,request).credential
+                                    require(credential is CustomCredential &&
+                                        credential.type==GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
+                                        "Google did not return an ID token"
+                                    }
+                                    val idToken=GoogleIdTokenCredential.createFrom(credential.data).idToken
+                                    val result=api.googleVerify(idToken)
+                                    googleNext=result.optString("next")
+                                    googleEmail=result.optString("email")
+                                    open(if(googleNext.isNotEmpty()) "google_finish" else if(api.role=="reader") "reader"
+                                        else if(api.role=="super_admin"||api.role.orEmpty().endsWith("editor")) "review" else "mine")
+                                } catch(e:Exception) { message=e.message ?: "Google sign-in was cancelled" }
+                                finally { busy=false }
+                            }
+                        }) { Text("Continue with Google") }
+                    }
+                }
+                "google_finish" -> {
+                    var value by remember(googleNext) { mutableStateOf("") }
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),
+                        verticalArrangement=Arrangement.spacedBy(15.dp)) {
+                        Text(if(googleNext=="link") "Link your existing account" else "Choose a username",
+                            fontSize=24.sp,fontWeight=FontWeight.Bold)
+                        Text(googleEmail)
+                        if(googleNext=="link") Text("Enter your Arko Update password to link this Google account.")
+                        OutlinedTextField(value,{value=it},Modifier.fillMaxWidth(),
+                            label={Text(if(googleNext=="link") "Arko Update password" else "Username")},
+                            singleLine=true,visualTransformation=if(googleNext=="link") PasswordVisualTransformation()
+                                else androidx.compose.ui.text.input.VisualTransformation.None)
+                        Button(enabled=!busy&&value.isNotBlank(),modifier=Modifier.fillMaxWidth(),onClick={
+                            busy=true
+                            scope.launch {
+                                try {
+                                    api.googleFinish(if(googleNext=="username") value.trim() else null,
+                                        if(googleNext=="link") value else null)
+                                    open(if(api.role=="reader") "reader" else if(api.role=="super_admin"||
+                                        api.role.orEmpty().endsWith("editor")) "review" else "mine")
+                                } catch(e:Exception) { message=e.message.orEmpty() }
+                                finally { busy=false }
+                            }
+                        }) { Text("Continue") }
                     }
                 }
                 "register"->Column(Modifier.verticalScroll(rememberScrollState())){

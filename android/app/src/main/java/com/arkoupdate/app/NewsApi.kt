@@ -45,6 +45,58 @@ class NewsApi {
     var token: String? = null
     var role: String? = null
     var email: String? = null
+    private var googleChallenge: String? = null
+    private var googleTransfer: String? = null
+    private suspend fun googleRequest(path: String, body: JSONObject = JSONObject()): JSONObject = withContext(Dispatchers.IO) {
+        val connection = URI(ApiEndpoint.baseUrl + path).toURL().openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 10000
+            connection.readTimeout = 15000
+            connection.doOutput = true
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.setRequestProperty("X-Arko-Reader", "1")
+            val cookie = if(path == "/auth/claim") googleTransfer else googleChallenge
+            cookie?.let { connection.setRequestProperty("Cookie", it) }
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            val setCookies = connection.headerFields.entries.firstOrNull {
+                it.key?.equals("Set-Cookie", ignoreCase = true) == true
+            }?.value.orEmpty()
+            for (header in setCookies) {
+                val pair = header.substringBefore(';')
+                when (pair.substringBefore('=')) {
+                    "arko_google_challenge" -> googleChallenge = pair
+                    "arko_transfer" -> googleTransfer = pair
+                }
+            }
+            val code = connection.responseCode
+            val text = (if(code in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if(code !in 200..299) throw IllegalStateException(
+                runCatching { JSONObject(text).getString("detail") }.getOrDefault("Google sign-in failed ($code)"))
+            JSONObject(text)
+        } finally { connection.disconnect() }
+    }
+    suspend fun googleStart(): JSONObject = googleRequest("/reader-auth/google/start")
+    suspend fun googleVerify(idToken: String): JSONObject {
+        val result = googleRequest("/reader-auth/google/verify", JSONObject().put("credential", idToken))
+        if(result.optBoolean("control")) completeGoogleAccount(result)
+        return result
+    }
+    suspend fun googleFinish(username: String?, password: String?): JSONObject {
+        val result = googleRequest("/reader-auth/google/finish",
+            JSONObject().put("username", username).put("password", password))
+        completeGoogleAccount(result)
+        return result
+    }
+    private suspend fun completeGoogleAccount(result: JSONObject) {
+        val account = if(result.optBoolean("control")) googleRequest("/auth/claim") else result
+        role = account.optString("role", "reader")
+        email = account.optString("email")
+        token = account.optString("token").takeIf { it.isNotEmpty() }
+        googleChallenge = null
+        googleTransfer = null
+    }
     suspend fun request(path: String, method: String = "GET", body: JSONObject? = null): String = withContext(Dispatchers.IO) {
         val c = URI(ApiEndpoint.baseUrl + path).toURL().openConnection() as HttpURLConnection
         try {

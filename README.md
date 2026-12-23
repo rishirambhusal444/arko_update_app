@@ -1,6 +1,6 @@
 # Arko Update for Android
 
-Kotlin and Jetpack Compose source for the 0.5.2 development build. The Android project is in **android/**. Its Gradle build packages **web/dist/** as offline assets. Keep both directories together.
+Kotlin and Jetpack Compose source for the 0.5.6 preview build. The Android project is in **android/**. Its Gradle build packages **web/dist/** as offline assets. Keep both directories together.
 
 ## Build
 
@@ -12,9 +12,9 @@ The APK is written to **android/app/build/outputs/apk/debug/app-debug.apk**. Thi
 
 ## Local testing
 
-The bundled sample news and office directory work offline. The [web and newsroom project](https://github.com/rishirambhusal444/arkoupdate_web) provides published news, reviewed notices and account services. Start its reader on port 8031. Port 8035 is optional for disposable test users. For a physical phone connect by USB, enable debugging and run **Connect-Arko-Phone.cmd**. Account tools open in the browser. Local links require the laptop connection.
+The bundled sample news and office directory work offline. The [web and newsroom project](https://github.com/rishirambhusal444/arkoupdate_web) provides published news, reviewed notices and account services. The app connects to the hosted newsroom for sign-in and live content. For local testing on a physical phone, connect by USB, enable debugging and run **Connect-Arko-Phone.cmd**.
 
-Before a public release, configure your own HTTPS endpoints and signing key. The release endpoint in this snapshot is a placeholder. Never commit private signing material.
+Native Google sign-in uses Android Credential Manager and the newsroom's existing Google verification endpoints. This repository's preview APK is signed with the development machine's debug key. A different build machine or production signing key needs its own Android OAuth client in Google Cloud for package `com.arkoupdate.app` and that key's SHA-1. The web OAuth client ID is configured on the newsroom server. Never commit private signing material.
 
-## 0.5.2 preview
-The mobile feed uses full-photo vertical paging for news and local stories. Use the header search, or open Profile for settings and browser access to the Control Room. The APK uses local development endpoints.
+## 0.5.6 preview
+The mobile feed uses full-photo vertical paging for news and local stories. The header has a compact search button, and the breaking strip advances every three seconds. Open Profile to sign in with an Arko password or Google; Google may ask for a username on first registration or the existing Arko password to link an account. Newsroom roles then enter the native Control Room. The account session currently lasts only while the app process remains open. This debug APK needs a real device sign-in test before it is treated as a final release.
