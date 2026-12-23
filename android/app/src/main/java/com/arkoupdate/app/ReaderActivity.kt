@@ -341,17 +341,11 @@ private fun Reader(dark:Boolean,accent:Int,pickAccent:(Int)->Unit, theme: ()->Un
                 when {
                     page=="profile" -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)){
                         Text(t("Profile","प्रोफाइल"),fontSize=27.sp,fontWeight=FontWeight.Bold)
-                        if(BuildConfig.DEBUG) {
-                            Button({openAccount("http://localhost:8031/#login")}){Text(t("Sign in · Web portal","लगइन · वेब पोर्टल"))}
-                            OutlinedButton({openAccount("http://localhost:8031/control/")}){Text(t("Control Room","नियन्त्रण कक्ष"))}
-                            Text(t("Opens in your browser. Connect the laptop by USB for local testing.","स्थानीय परीक्षणका लागि ल्यापटपमा USB जोड्नुहोस्।"),color=colors.onSurfaceVariant)
+                        Button({openAccount("https://arko-update-newsroom.onrender.com/#login")},Modifier.fillMaxWidth()){
+                            Text(t("Sign in","लगइन गर्नुहोस्"))
                         }
                         Button({dlg=true}){Text(t("Settings","सेटिङहरू"))}
                         OutlinedButton(onClick={refresh++},enabled=!busy){Text(if(busy)t("Updating…","लोड हुँदै")else t("Refresh edition","ताजा समाचार"))}
-                        HorizontalDivider()
-                        Text(t("Staff access","कर्मचारी प्रवेश"),fontWeight=FontWeight.Bold,fontSize=19.sp)
-                        Text(t("Use your verified account or apply as a reporter.","प्रमाणित खाताबाट लगइन गर्नुहोस् वा संवाददाताका लागि आवेदन दिनुहोस्।"),color=colors.onSurfaceVariant)
-                        Button(onClick={context.startActivity(Intent(context,StaffActivity::class.java))}){Text(t("Newsroom & admin","समाचार कक्ष र प्रशासन"))}
                     }
                     page!="home" -> Library(offices,notices,interests,district,page,all,ne,query,{query=it},saved,liked,favourites,{favourites=it},open,{switchTab(0)},{toggle(it,false)})
                     tab==1 -> LocalStories(top,ne,district,municipality,ward,province,now,km,::setKm,nearby,::setNearby,{dlg=true},open,actions)
@@ -606,7 +600,7 @@ private fun Headlines(top:List<StripItem>,now:Long,ne:Boolean) {
     val pager=rememberPagerState{list.size}
     LaunchedEffect(pager.currentPage,list.size){
         if(list.size>1){
-            delay(10000)
+            delay(8000)
             pager.animateScrollToPage((pager.currentPage+1)%list.size)
         }
     }
