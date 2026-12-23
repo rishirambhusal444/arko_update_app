@@ -91,26 +91,10 @@ private fun StaffDesk(exit:()->Unit) {
                 "login"->{
                     var email by remember {mutableStateOf("")}
                     var password by remember {mutableStateOf("")}
+                    var passwordMode by remember {mutableStateOf(false)}
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(22.dp),verticalArrangement=Arrangement.spacedBy(15.dp)){
                         Text("Arko Update",fontSize=26.sp,fontWeight=FontWeight.Bold,color=MaterialTheme.colorScheme.primary)
                         Text("Sign in to your account")
-                        OutlinedTextField(email,{email=it},Modifier.fillMaxWidth(),label={Text("Username or email")},singleLine=true)
-                        OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation())
-                        Button(enabled=!busy && email.isNotBlank()&&password.isNotEmpty(),modifier=Modifier.fillMaxWidth(),onClick={
-                            busy=true
-                            scope.launch {
-                                try{
-                                    try { api.login(email.trim(),password) }
-                                    catch (e: IllegalStateException) {
-                                        if(e.message?.contains("Invalid credentials") != true) throw e
-                                        api.loginReader(email.trim(),password)
-                                    }
-                                    open(if(api.role=="reader") "reader" else if(api.role=="super_admin"||api.role.orEmpty().endsWith("editor"))"review" else "mine")
-                                }catch(e:java.io.IOException){message="Cannot reach the newsroom. Check your internet connection."}
-                                catch(e:Exception){message=e.message.orEmpty()}
-                                finally{busy=false;password=""}
-                            }
-                        }){Text(if(busy)"Signing in…" else "Sign in")}
                         OutlinedButton(enabled=!busy,modifier=Modifier.fillMaxWidth(),onClick={
                             busy=true
                             scope.launch {
@@ -134,6 +118,28 @@ private fun StaffDesk(exit:()->Unit) {
                                 finally { busy=false }
                             }
                         }) { Text("Continue with Google") }
+                        TextButton(onClick = { passwordMode = !passwordMode }) {
+                            Text(if(passwordMode) "Hide password sign-in" else "Existing staff password sign-in")
+                        }
+                        if (passwordMode) {
+                            OutlinedTextField(email,{email=it},Modifier.fillMaxWidth(),label={Text("Username or email")},singleLine=true)
+                            OutlinedTextField(password,{password=it},Modifier.fillMaxWidth(),label={Text("Password")},singleLine=true,visualTransformation=PasswordVisualTransformation())
+                            Button(enabled=!busy && email.isNotBlank()&&password.isNotEmpty(),modifier=Modifier.fillMaxWidth(),onClick={
+                                busy=true
+                                scope.launch {
+                                    try{
+                                        try { api.login(email.trim(),password) }
+                                        catch (e: IllegalStateException) {
+                                            if(e.message?.contains("Invalid credentials") != true) throw e
+                                            api.loginReader(email.trim(),password)
+                                        }
+                                        open(if(api.role=="reader") "reader" else if(api.role=="super_admin"||api.role.orEmpty().endsWith("editor"))"review" else "mine")
+                                    }catch(e:java.io.IOException){message="Cannot reach the newsroom. Check your internet connection."}
+                                    catch(e:Exception){message=e.message.orEmpty()}
+                                    finally{busy=false;password=""}
+                                }
+                            }){Text(if(busy)"Signing in…" else "Sign in")}
+                        }
                     }
                 }
                 "google_finish" -> {
