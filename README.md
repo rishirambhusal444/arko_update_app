@@ -1,6 +1,6 @@
 # Arko Update for Android
 
-Kotlin and Jetpack Compose source for the 0.5.9 preview build. The Android project is in **android/**. Its Gradle build packages **web/dist/** as offline assets. Keep both directories together.
+Kotlin and Jetpack Compose source for the 0.5.10 preview build. The Android project is in **android/**. Its Gradle build packages **web/dist/** as offline assets. Keep both directories together.
 
 ## Build
 
@@ -16,6 +16,8 @@ The bundled sample news and office directory work offline. The [web and newsroom
 
 Native Google sign-in uses Android Credential Manager and the newsroom's existing Google verification endpoints. This repository's preview APK is signed with the development machine's debug key. A different build machine or production signing key needs its own Android OAuth client in Google Cloud for package `com.arkoupdate.app` and that key's SHA-1. The web OAuth client ID is configured on the newsroom server. Never commit private signing material.
 
-## 0.5.9 preview
+## 0.5.10 preview
 
 The mobile feed uses full-photo vertical paging for news and local stories. The header has a compact search button, and the breaking strip advances every three seconds. Open Profile to sign in with Google or an existing staff password; Google may ask for a username on first registration or the existing Arko password to link an account. Newsroom roles then enter the native Control Room. Editors have separate news and notice review queues, plus lists of their published and returned or declined decisions. Contributors see review status and feedback. These new queues require the matching newsroom backend deployment. Selected-text poster formatting is available in the hosted web Control Room, not in the native Android editor. The account session currently lasts only while the app process remains open. This debug APK needs a real device sign-in test before it is treated as a final release.
+
+Version 0.5.10 aligns the native publishing buttons with local, national and international scope. Super Admin accounts can manage access but cannot submit imported notices or directly change staff roles without a reviewed role application. Role application review remains in the web Control Room.

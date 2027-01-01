@@ -199,10 +199,14 @@ private fun EditorialArticleCard(
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 OutlinedButton(enabled = reason.trim().length >= 5, onClick = { onDecision("return", reason.trim(), "local",priority+1,durations[duration]) }) { Text("Return") }
                 OutlinedButton(enabled = reason.trim().length >= 5, onClick = { onDecision("reject", reason.trim(), "local",priority+1,durations[duration]) }) { Text("Reject") }
-                Button(enabled = reason.trim().length >= 5, onClick = { onDecision("publish", reason.trim(), "local",priority+1,durations[duration]) }) { Text("Publish") }
+                if(article.optString("scope")=="local")
+                    Button(enabled = reason.trim().length >= 5, onClick = { onDecision("publish", reason.trim(), "local",priority+1,durations[duration]) }) { Text("Publish locally") }
             }
             if(senior) Button(enabled = reason.trim().length >= 5, onClick = { onDecision("publish", reason.trim(), "national",priority+1,durations[duration]) }) {
                 Text("Publish nationally")
+            }
+            if(senior) Button(enabled = reason.trim().length >= 5, onClick = { onDecision("publish", reason.trim(), "international",priority+1,durations[duration]) }) {
+                Text("Publish internationally")
             }
         }
     }
@@ -292,32 +296,11 @@ private fun MyEditorialDecisions(api:NewsApi,mode:String){
 
 @Composable
 private fun SuperAdminPanel(api: NewsApi) {
-    var tab by remember { mutableStateOf(0) } // 0 = Users, 1 = Create
-
     Text("System Administration", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-    Text("Manage newsroom accounts, roles, and access. You cannot post news as a system admin.",
+    Text("Manage accounts and access. Only editors review or publish content.",
         color = Color(0xFFAAAAAA), fontSize = 13.sp)
-
-    // ── Tab bar ──────────────────────────────────────────────────────────────
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        listOf("👥  Users" to 0, "➕  Create account" to 1).forEach { (label, idx) ->
-            Button(
-                onClick = { tab = idx },
-                colors = ButtonDefaults.buttonColors(
-                    contentColor = if(tab == idx) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
-                    containerColor = if(tab == idx) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
-                ),
-                modifier = Modifier.weight(1f)
-            ) { Text(label, fontSize = 13.sp) }
-        }
-    }
-
-    HorizontalDivider()
-
-    when(tab) {
-        0 -> UsersTable(api)
-        1 -> CreateUserForm(api) { tab = 0 }
-    }
+    Text("Staff roles are assigned after identity review in Role applications. Direct role changes are blocked.")
+    UsersTable(api)
 }
 
 // ─── Users table ─────────────────────────────────────────────────────────────
@@ -473,21 +456,8 @@ private fun UserRow(
                 OutlinedTextField(organization, { organization = it },
                     label = { Text("Organisation (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
-                // Role picker
-                Text("Role", fontSize = 13.sp, color = Color.Gray)
-                Box {
-                    OutlinedButton(onClick = { roleMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(roleLabel(role))
-                    }
-                    DropdownMenu(roleMenu, onDismissRequest = { roleMenu = false }) {
-                        listOf("contributor", "reporter", "editor", "senior_editor").forEach { choice ->
-                            DropdownMenuItem(
-                                text = { Text(roleLabel(choice)) },
-                                onClick = { role = choice; roleMenu = false }
-                            )
-                        }
-                    }
-                }
+                Text("Role: ${roleLabel(role)}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("Role changes require a reviewed application in the web Control Room.",fontSize = 12.sp,color = Color.Gray)
 
                 // Verified / Active toggles
                 val profileReady = displayName.trim().length >= 2 && district.trim().length >= 2
