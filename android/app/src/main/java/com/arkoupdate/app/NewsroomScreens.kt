@@ -80,14 +80,18 @@ private fun StatusBadge(verified: Boolean, active: Boolean) {
 // ─── Top-level newsroom router ────────────────────────────────────────────────
 
 @Composable
-fun NewsroomScreen(api: NewsApi) {
+fun NewsroomScreen(api: NewsApi, mode:String="news") {
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         when(api.role) {
             "reporter", "contributor" -> ContributorRoom(api)
-            "editor", "senior_editor" -> EditorialRoom(api, senior = api.role == "senior_editor")
+            "editor", "senior_editor" -> when(mode){
+                "notices" -> NoticeReviewRoom(api)
+                "published", "returned" -> MyEditorialDecisions(api,mode)
+                else -> EditorialRoom(api, senior = api.role == "senior_editor")
+            }
             "super_admin"             -> SuperAdminPanel(api)
             else -> Text("This account has no newsroom role. Contact a Super Admin to request access.")
         }
@@ -202,6 +206,86 @@ private fun EditorialArticleCard(
             }
         }
     }
+}
+
+@Composable
+private fun NoticeReviewRoom(api:NewsApi){
+    var items by remember {mutableStateOf(emptyList<JSONObject>())}
+    var message by remember {mutableStateOf("Loading notice review queue…")}
+    val scope=rememberCoroutineScope()
+    fun refresh(){scope.launch{
+        try{
+            val rows=JSONArray(api.request("/newsroom/notices/review-queue"))
+            items=List(rows.length()){rows.getJSONObject(it)}
+            message=if(items.isEmpty())"No notices awaiting review." else "${items.size} notice(s) awaiting review"
+        }catch(e:Exception){message=e.message.orEmpty()}
+    }}
+    LaunchedEffect(Unit){refresh()}
+    Text("Notice review queue",fontSize=21.sp,fontWeight=FontWeight.Bold)
+    TextButton(onClick=::refresh){Text("Refresh queue")}
+    Text(message,color=MaterialTheme.colorScheme.primary)
+    val uri=LocalUriHandler.current
+    items.forEach{notice->
+        var feedback by remember(notice.optString("id")){mutableStateOf("")}
+        Card(Modifier.fillMaxWidth()){
+            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(notice.optString("title"),style=MaterialTheme.typography.titleMedium)
+                Text(listOf(notice.optString("office"),notice.optString("district"),notice.optString("date")).filter{it.isNotBlank()}.joinToString(" · "))
+                Text(notice.optString("body"))
+                val link=notice.optString("url")
+                if(safeWebUrl(link))TextButton(onClick={uri.openUri(link)}){Text("Verify official source ↗")}
+                if(!notice.optBoolean("canReview"))Text("An independent eligible editor must review this notice.")
+                else{
+                    OutlinedTextField(feedback,{feedback=it},Modifier.fillMaxWidth(),label={Text("Feedback to contributor")},minLines=2)
+                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+                        for((action,label) in listOf("publish" to "Publish","return" to "Return for changes","reject" to "Decline")){
+                            val enabled=action=="publish"||feedback.trim().length>=5
+                            OutlinedButton(enabled=enabled,onClick={scope.launch{
+                                try{
+                                    api.request("/newsroom/notices/${notice.getString("id")}/decision","POST",
+                                        JSONObject().put("action",action).put("note",feedback.trim()))
+                                    refresh()
+                                }catch(e:Exception){message=e.message.orEmpty()}
+                            }}){Text(label)}
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MyEditorialDecisions(api:NewsApi,mode:String){
+    var news by remember {mutableStateOf(emptyList<JSONObject>())}
+    var notices by remember {mutableStateOf(emptyList<JSONObject>())}
+    var message by remember {mutableStateOf("Loading decisions…")}
+    val scope=rememberCoroutineScope()
+    fun refresh(){scope.launch{
+        try{
+            val stories=JSONArray(api.request("/editorial/my-decisions"))
+            val bulletins=JSONArray(api.request("/newsroom/notices/my-decisions"))
+            news=List(stories.length()){stories.getJSONObject(it)}
+            notices=List(bulletins.length()){bulletins.getJSONObject(it)}
+            message=""
+        }catch(e:Exception){message=e.message.orEmpty()}
+    }}
+    LaunchedEffect(mode){refresh()}
+    val published=mode=="published"
+    Text(if(published)"Published by me" else "Returned / declined by me",fontSize=21.sp,fontWeight=FontWeight.Bold)
+    TextButton(onClick=::refresh){Text("Refresh")}
+    if(message.isNotBlank())Text(message,color=MaterialTheme.colorScheme.primary)
+    val rows=news.filter{if(published)it.optString("decision")=="publish" else it.optString("decision") in listOf("return","reject")}
+        .map{"News" to it}+notices.filter{if(published)it.optString("status")=="published" else it.optString("status") in listOf("returned","rejected")}
+        .map{"Notice" to it}
+    if(rows.isEmpty()&&message.isBlank())Text("No items here yet.")
+    rows.forEach{(type,item)->Card(Modifier.fillMaxWidth()){
+        Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+            Text("$type · ${item.optString("status")}",color=MaterialTheme.colorScheme.primary)
+            Text(item.optString("title"),style=MaterialTheme.typography.titleMedium)
+            if(item.optString("review_note").isNotBlank())Text("Feedback · ${item.optString("review_note")}")
+        }
+    }}
 }
 
 // ─── Super Admin Management Panel ────────────────────────────────────────────

@@ -78,7 +78,12 @@ private fun StaffDesk(exit:()->Unit) {
         if(role.isNotEmpty()){
             Text(role.replace('_',' ').uppercase()+"  ·  "+api.email,Modifier.padding(horizontal=18.dp,vertical=7.dp),fontSize=13.sp)
             if(role!="reader" && role!="super_admin" && page!="write") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                if(role.endsWith("editor")) FilterChip(page=="review",{open("review")},{Text("Review")})
+                if(role.endsWith("editor")) {
+                    FilterChip(page=="review",{open("review")},{Text("News review")})
+                    FilterChip(page=="noticeReview",{open("noticeReview")},{Text("Notice review")})
+                    FilterChip(page=="publishedMine",{open("publishedMine")},{Text("Published by me")})
+                    FilterChip(page=="returnedMine",{open("returnedMine")},{Text("Returned / declined")})
+                }
                 FilterChip(page=="notices",{open("notices")},{Text("Notices")})
                 FilterChip(page=="mine",{open("mine")},{Text("My stories")})
                 FilterChip(false,{draft=null;open("write")},{Text("+ New story")})
@@ -173,7 +178,10 @@ private fun StaffDesk(exit:()->Unit) {
                 }
         "reader" -> ReaderRoleEntry(api, { open("apply") })
         "apply" -> RoleApplicationForm(api, { open("reader") })
-                "review"->NewsroomScreen(api)
+                "review"->NewsroomScreen(api,"news")
+                "noticeReview"->NewsroomScreen(api,"notices")
+                "publishedMine"->NewsroomScreen(api,"published")
+                "returnedMine"->NewsroomScreen(api,"returned")
                 "write"->DraftDesk(api,draft){draft=null;open("mine");message="Draft saved. Send it for review when ready."}
                 "mine"->MyStories(api){draft=it;open("write")}
             }
@@ -308,10 +316,18 @@ private fun MyStories(api:NewsApi,edit:(JSONObject)->Unit) {
         articles.forEach{s->
             OutlinedCard(Modifier.fillMaxWidth()){
                 Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                    Text(s.getString("status").uppercase()+" · "+s.getString("district"),color=MaterialTheme.colorScheme.primary)
+                    val status=when(s.getString("status")){
+                        "submitted"->"Awaiting editor review"
+                        "returned"->"Changes requested"
+                        "rejected"->"Declined"
+                        "published"->"Published"
+                        else->"Draft"
+                    }
+                    Text(status+" · "+s.getString("district"),color=MaterialTheme.colorScheme.primary)
                     Text(s.getString("title"),fontWeight=FontWeight.Bold,fontSize=18.sp)
                     Text(s.getString("summary"))
-                    if(s.optString("review_note").isNotBlank())Text("Editor · "+s.getString("review_note"))
+                    if(s.getString("status")=="submitted")Text("In the News review queue. An editor will check facts and sources before deciding.")
+                    if(s.optString("review_note").isNotBlank())Text("Editor feedback · "+s.getString("review_note"))
                     if(s.getString("status") in listOf("draft","returned")){
                         Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                             OutlinedButton(onClick={edit(s)}){Text("Edit")}

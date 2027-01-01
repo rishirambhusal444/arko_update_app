@@ -93,18 +93,34 @@ internal fun NoticeDesk(api:NewsApi) {
         val items=data.getJSONArray("items")
         repeat(items.length()){i->
             val n=items.getJSONObject(i)
-            Text(n.getString("office")+" · "+n.getString("status"))
+            val state=when(n.getString("status")){
+                "pending"->"Awaiting notice review"
+                "returned"->"Changes requested"
+                "rejected"->"Declined"
+                "published"->"Published"
+                else->n.getString("status")
+            }
+            Text(n.getString("office")+" · "+state)
             Text(n.getString("title"),style=MaterialTheme.typography.titleMedium)
             Text(n.getString("date")+" · Due "+n.optString("deadline").ifBlank{"unspecified"})
             Text(n.getString("body"))
             if(n.getString("ne")!=n.getString("title")) Text(n.getString("ne"))
             if(n.getString("bodyNe")!=n.getString("body"))Text(n.getString("bodyNe"))
             TextButton({open(n.getString("url"))}){Text("Check original ↗")}
-            if(n.optBoolean("canReview"))Row{
-                for(action in listOf("publish","reject"))TextButton({task{
-                    api.request(path+"/"+n.getString("id")+"/decision","POST",JSONObject().put("action",action))
-                    reload()
-                }},enabled=!busy){Text(action.replaceFirstChar{it.uppercase()})}
+            if(n.optBoolean("own")&&n.optString("status")=="pending")Text("An independent editor will check this notice before it appears on the board.")
+            if(n.optBoolean("own")&&n.optString("status") in listOf("returned","rejected")){
+                Text("Editor feedback · "+n.optString("review_note"),color=MaterialTheme.colorScheme.primary)
+                if(n.optString("status")=="returned"){
+                    var revisedTitle by remember(n.optString("id")){mutableStateOf(n.optString("title"))}
+                    var revisedBody by remember(n.optString("id")){mutableStateOf(n.optString("body"))}
+                    OutlinedTextField(revisedTitle,{revisedTitle=it},Modifier.fillMaxWidth(),label={Text("Revised headline")})
+                    OutlinedTextField(revisedBody,{revisedBody=it},Modifier.fillMaxWidth(),label={Text("Revised text")},minLines=3)
+                    Button(enabled=!busy&&revisedTitle.trim().length>=3&&revisedBody.trim().length>=10,onClick={task{
+                        api.request(path+"/"+n.getString("id")+"/resubmit","PUT",
+                            JSONObject().put("title",revisedTitle.trim()).put("body",revisedBody.trim()))
+                        reload();message="Notice sent for review again."
+                    }}){Text("Resubmit for review")}
+                }
             }
             HorizontalDivider()
         }
