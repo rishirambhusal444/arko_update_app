@@ -152,7 +152,7 @@ private fun ReviewQueue(api: NewsApi, notice: Boolean, showStatus: suspend () ->
                     .sortedBy { item ->
                         val options = item.reviewOptions(api.role, notice)
                         when {
-                            options.canPublish -> 0
+                            options.canPublish || options.canPostOwn -> 0
                             options.canReview -> 1
                             else -> 2
                         }
@@ -208,7 +208,10 @@ private fun ReviewQueue(api: NewsApi, notice: Boolean, showStatus: suspend () ->
                 problem = ""
                 scope.launch {
                     try {
-                        api.request("$route/$id/decision", "POST", body)
+                        if (item.optBoolean("own")) {
+                            val base = if (notice) route else "/contributions"
+                            api.request("$base/$id/publish", "POST")
+                        } else api.request("$route/$id/decision", "POST", body)
                         items = items.filterNot { it.getString("id") == id }
                         selectedId = ""
                         search = ""
@@ -228,7 +231,7 @@ private fun ReviewQueue(api: NewsApi, notice: Boolean, showStatus: suspend () ->
 }
 
 private fun JSONObject.reviewOptions(role: String?, notice: Boolean) = ReviewOptions(
-    role, optBoolean("own"), notice, optBoolean("canReview"), optString("scope"), optString("district")
+    role, optBoolean("own"), notice, optBoolean("canReview"), optString("scope"), optString("district"), optString("level")
 )
 
 @Composable
@@ -275,7 +278,12 @@ private fun ReviewCard(item: JSONObject, options: ReviewOptions, busy: Boolean, 
             }
             HorizontalDivider()
             if (options.own) {
-                Text("You submitted this item. Another editor must review it.")
+                if (options.canPostOwn) {
+                    Text("Your submission is ready for direct publication.")
+                    Button(enabled = !busy, modifier = Modifier.fillMaxWidth(), onClick = {
+                        send(JSONObject().put("action", "publish"))
+                    }) { Text("Publish now") }
+                } else Text("This submission needs a senior editor.")
                 return@Column
             }
             if (!options.canReview) {

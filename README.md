@@ -1,12 +1,16 @@
 # Arko Update for Android
 
-Kotlin and Jetpack Compose source for the 0.5.11 preview build. The Android project is in **android/**. Its Gradle build packages **web/dist/** as offline assets. Keep both directories together.
+Kotlin and Jetpack Compose source for the 0.5.12 preview build. The Android project is in **android/**. Its Gradle build packages **web/dist/** as offline assets. Keep both directories together.
 
 ## Control Room
 
+Contributors and reporters send stories and local notices for review. Editors can publish their own local stories and non-federal notices immediately. Senior editors can also publish national and international news and federal notices. **Import notices** previews a JSON export before publishing eligible notices and queuing any that require senior review.
+
+Choose **Use current location** at the event to confirm local coverage. A private story draft can wait for location access. The server resolves rounded coordinates using [Open Knowledge Nepal boundaries](https://localboundries.oknp.org/) under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Local news shows an approximate point. Local notices show only the area. Official notices use the issuing office's area.
+
 Use **News review** or **Notice review** to select another contributor's submission. After reading it, choose the publication area when available and enter a review note. **Approve and publish** publishes immediately. News decisions and notice returns or declines require at least five characters of feedback. Authors can find feedback under **My stories** or **Notices**.
 
-Editors can publish local stories and review non-federal notices. Senior editors also handle national and international stories and federal notices. The admin panel is for **Team access**. Super Admins review role applications and agreements in the web Control Room.
+The admin panel is for **Team access**. Super Admins review role applications and agreements in the web Control Room.
 
 ## Build
 

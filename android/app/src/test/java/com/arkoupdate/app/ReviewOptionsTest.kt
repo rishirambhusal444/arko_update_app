@@ -30,11 +30,26 @@ class ReviewOptionsTest {
         assertEquals("international", intl.areas[intl.initialArea])
     }
 
-    @Test fun ownItemsCannotBeDecided() {
+    @Test fun authorPublicationIsSeparateFromIndependentReview() {
         for (notice in listOf(true, false)) {
             val review = ReviewOptions("senior_editor", true, notice, noticeAllowed = true)
+            assertEquals(notice, review.canPostOwn)
             for (action in listOf("publish", "reject", "return")) assertFalse(review.canSubmit(action, "Checked"))
         }
+    }
+
+    @Test fun directPublishingRespectsCoverage() {
+        for (role in listOf("reporter", "contributor", "admin", "super_admin", "reader", null)) {
+            assertFalse(mayPostStory(role, "local"))
+            assertFalse(mayPostNotice(role, "Municipality"))
+        }
+        assertTrue(mayPostStory("editor", "local"))
+        assertTrue(mayPostNotice("editor", "District"))
+        assertFalse(mayPostNotice("editor", "Federal"))
+        assertFalse(mayPostStory("editor", "national"))
+        assertTrue(mayPostStory("senior_editor", "international"))
+        assertTrue(mayPostNotice("senior_editor", "Federal"))
+        assertFalse(ReviewOptions("editor", false, false, scope="local").canPostOwn)
     }
 
     @Test fun noticesRequirePermissionAndFeedbackOnNegativeDecisions() {

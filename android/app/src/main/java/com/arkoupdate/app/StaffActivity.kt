@@ -90,6 +90,7 @@ private fun StaffDesk(exit:()->Unit) {
                     FilterChip(page=="returnedMine",{open("returnedMine")},{Text("Returned / declined")})
                 }
                 FilterChip(page=="notices",{open("notices")},{Text("Notices")})
+                if (role.endsWith("editor")) FilterChip(page=="import",{open("import")},{Text("Import JSON")})
                 FilterChip(page=="mine",{open("mine")},{Text("My stories")})
                 FilterChip(false,{draft=null;open("write")},{Text("+ New story")})
             }
@@ -98,6 +99,7 @@ private fun StaffDesk(exit:()->Unit) {
         Box(Modifier.fillMaxWidth().weight(1f)){
             when(page){
                 "notices" -> NoticeDesk(api)
+                "import" -> NoticeImport(api)
                 "login"->{
                     var email by remember {mutableStateOf("")}
                     var password by remember {mutableStateOf("")}
@@ -185,7 +187,7 @@ private fun StaffDesk(exit:()->Unit) {
                 "noticeReview"->NewsroomScreen(api,"notices")
                 "publishedMine"->NewsroomScreen(api,"published")
                 "returnedMine"->NewsroomScreen(api,"returned")
-                "write"->DraftDesk(api,draft){draft=null;open("mine");message="Draft saved. Send it for review when ready."}
+                "write"->DraftDesk(api,draft){draft=null;open("mine");message=it}
                 "mine"->MyStories(api){draft=it;open("write")}
             }
         }
@@ -305,6 +307,7 @@ private fun MyStories(api:NewsApi,edit:(JSONObject)->Unit) {
     var articles by remember {mutableStateOf(listOf<JSONObject>())}
     var message by remember {mutableStateOf("")}
     var reload by remember {mutableIntStateOf(0)}
+    var saving by remember { mutableStateOf(false) }
     val scope=rememberCoroutineScope()
     LaunchedEffect(reload){
         try{
@@ -329,16 +332,28 @@ private fun MyStories(api:NewsApi,edit:(JSONObject)->Unit) {
                     Text(status+" · "+s.getString("district"),color=MaterialTheme.colorScheme.primary)
                     Text(s.getString("title"),fontWeight=FontWeight.Bold,fontSize=18.sp)
                     Text(s.getString("summary"))
-                    if(s.getString("status")=="submitted")Text("In the News review queue. An editor will check facts and sources before deciding.")
-                    if(s.optString("review_note").isNotBlank())Text("Editor feedback · "+s.getString("review_note"))
-                    if(s.getString("status") in listOf("draft","returned")){
-                        Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                            OutlinedButton(onClick={edit(s)}){Text("Edit")}
-                            Button(onClick={scope.launch{
-                                try{api.request("/contributions/"+s.getString("id")+"/submit","POST");reload++}
-                                catch(e:Exception){message=e.message.orEmpty()}
-                            }}){Text("Send for review")}
-                        }
+                    val statusKey = s.getString("status")
+                    val local = s.optString("scope") == "local"
+                    val direct = mayPostStory(api.role, s.optString("scope"))
+                    val draft = statusKey in listOf("draft", "returned")
+                    val needsPoint = local && s.optJSONObject("place")?.isNull("lat") != false
+                    if (statusKey == "submitted" && !direct) Text("Waiting for editorial review.")
+                    if (s.optString("review_note").isNotBlank()) Text("Editor feedback · "+s.getString("review_note"))
+                    if (draft) OutlinedButton(enabled = !saving, onClick = { edit(s) }) {
+                        Text(if (needsPoint) "Edit and add location" else "Edit")
+                    }
+                    if ((draft && !needsPoint) || (statusKey == "submitted" && direct)) {
+                        Button(enabled = !saving, modifier = Modifier.fillMaxWidth(), onClick = {
+                            saving = true
+                            scope.launch {
+                                try {
+                                    val action = if (direct) "publish" else "submit"
+                                    api.request("/contributions/"+s.getString("id")+"/"+action,"POST")
+                                    reload++
+                                } catch(e:Exception) {message=e.message.orEmpty()}
+                                finally {saving=false}
+                            }
+                        }) { Text(if (direct) "Publish now" else "Send for review") }
                     }
                 }
             }
@@ -347,17 +362,24 @@ private fun MyStories(api:NewsApi,edit:(JSONObject)->Unit) {
 }
 
 @Composable
-private fun DraftDesk(api:NewsApi,story:JSONObject?,done:()->Unit){
+private fun DraftDesk(api:NewsApi,story:JSONObject?,done:(String)->Unit){
     val fields=linkedMapOf("title" to "Headline","summary" to "Summary","body" to "Full story","category" to "Category",
-        "district" to "District","municipality" to "Municipality (optional)","ward" to "Ward (optional)",
-        "lat" to "Public event latitude (optional)","lon" to "Public event longitude (optional)",
-        "event_time" to "Event date or time","source" to "Public source or attribution",
+        "source" to "Public source or attribution",
         "references" to "Links · HTTPS URL | title","images" to "Photos · HTTPS URL | caption | alt text")
-    val places=listOf("municipality","lat","lon")
+    val areas = listOf("local", "national", "international")
+    var coverage by remember { mutableIntStateOf(areas.indexOf(story?.optString("scope") ?: "local").coerceAtLeast(0)) }
+    val local = coverage == 0
+    val direct = mayPostStory(api.role, areas[coverage])
+    var point by remember {
+        mutableStateOf(story?.optJSONObject("place")?.takeUnless { it.isNull("lat") || it.isNull("lon") }?.let {
+            EventLocation(it.getDouble("lat"), it.getDouble("lon"),
+                listOf(it.optString("municipality"), story.optString("district")).filter(String::isNotBlank).distinct().joinToString(" · "))
+        })
+    }
     val data=remember{
         mutableStateMapOf<String,String>().apply{
             fields.keys.forEach{k->
-                val obj=if(k in places)story?.optJSONObject("place") else story
+                val obj=story
                 val a=story?.optJSONArray(k)
                 this[k]=if(a!=null)List(a.length()){i->
                     val row=a.getJSONObject(i)
@@ -373,31 +395,36 @@ private fun DraftDesk(api:NewsApi,story:JSONObject?,done:()->Unit){
     val scope=rememberCoroutineScope()
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Text(if(story==null)"New story" else "Edit draft",fontSize=22.sp,fontWeight=FontWeight.Bold)
-        Text("Add coordinates only for public places. Use one link per line. Optional links and images must use HTTPS.")
+        Text("Coverage", style = MaterialTheme.typography.titleMedium)
+        Picker(listOf("Local", "National", "International"), coverage, Modifier.fillMaxWidth()) {
+            if (!busy) { coverage = it; if (it != 0) point = null }
+        }
+        if (local) EventLocationPicker(api,point,false,!busy) { point = it }
+        Text("Use one HTTPS link per line for optional links and photos.")
         if(!story?.optString("review_note").isNullOrBlank())Text("Editor · "+story?.optString("review_note"))
         Row(verticalAlignment=Alignment.CenterVertically){Switch(ne,{ne=it});Text(if(ne)" Nepali" else " English")}
         fields.forEach{(k,label)->
             OutlinedTextField(data[k].orEmpty(),{data[k]=it},Modifier.fillMaxWidth(),label={Text(label)},enabled=!busy,
                 minLines=when(k){"body"->5;"summary","images","references"->2;else->1})
         }
-        if(message.isNotEmpty())Text(message,color=MaterialTheme.colorScheme.error)
-        Button(enabled=!busy,modifier=Modifier.fillMaxWidth(),onClick={
+        fun save(action: String) {
+            if (busy) return
             busy=true
             scope.launch{
                 try{
-                    val payload=JSONObject().put("language",if(ne)"ne" else "en")
-                    val place=JSONObject()
+                    val payload=JSONObject().put("language",if(ne)"ne" else "en").put("scope",areas[coverage])
                     data.forEach{(k,v)->
                         when(k){
-                            "lat","lon"-> if(v.isNotBlank())place.put(k,v.trim().toDouble())
-                            "municipality"->place.put(k,v)
                             "images","references"->{
                                 val list=JSONArray()
-                                v.lines().filter{it.isNotBlank()}.forEach{line->
+                                v.lines().filter{it.isNotBlank()}.forEachIndexed{index,line->
                                     val parts=line.split('|').map{it.trim()}
                                     val obj=JSONObject().put("url",parts.first())
-                                    if(k=="images")obj.put("caption",parts.getOrNull(1).orEmpty()).put("alt",parts.getOrNull(2)?:"News photograph")
-                                    else obj.put("title",parts.getOrNull(1)?:"Source")
+                                    if(k=="images"){
+                                        obj.put("caption",parts.getOrNull(1).orEmpty()).put("alt",parts.getOrNull(2)?:"News photograph")
+                                        val previous = story?.optJSONArray("images")?.optJSONObject(index)
+                                        if (previous != null && !previous.isNull("after")) obj.put("after", previous.getInt("after"))
+                                    } else obj.put("title",parts.getOrNull(1)?:"Source")
                                     list.put(obj)
                                 }
                                 payload.put(k,list)
@@ -405,11 +432,23 @@ private fun DraftDesk(api:NewsApi,story:JSONObject?,done:()->Unit){
                             else->payload.put(k,v)
                         }
                     }
-                    payload.put("place",place)
-                    api.request(if(story==null)"/contributions" else "/contributions/"+story.getString("id"),if(story==null)"POST" else "PUT",payload)
-                    done()
+                    if (local) payload.put("place",point?.coordinates() ?: JSONObject.NULL)
+                    val path = if(story==null)"/contributions" else "/contributions/"+story.getString("id")
+                    val response = JSONObject(api.request("$path?action=$action",if(story==null)"POST" else "PUT",payload))
+                    done(when(response.getString("status")){
+                        "published" -> "Story published."
+                        "submitted" -> "Story sent for review."
+                        else -> "Draft saved."
+                    })
                 }catch(e:Exception){message=e.message.orEmpty()}finally{busy=false}
             }
-        }){Text(if(busy)"Saving…" else "Save draft")}
+        }
+        if(message.isNotEmpty())Text(message,color=MaterialTheme.colorScheme.error)
+        if(local && point==null) Text("Add your event location to send this story. You can save a draft now.")
+        OutlinedButton(enabled=!busy,modifier=Modifier.fillMaxWidth(),onClick={save("draft")}) { Text("Save draft") }
+        Button(enabled=!busy && (!local || point != null),modifier=Modifier.fillMaxWidth(),
+            onClick={save(if(direct) "publish" else "submit")}) {
+            Text(if (direct) "Publish now" else "Send for review")
+        }
     }
 }

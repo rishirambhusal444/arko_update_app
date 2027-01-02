@@ -269,8 +269,7 @@ private fun Reader(dark:Boolean,accent:Int,pickAccent:(Int)->Unit, theme: ()->Un
         if(uri!=null && poster!=null)writePoster(poster,uri)
     }
     fun share(s:ReadItem){
-        val link=if(BuildConfig.DEBUG)"http://localhost:8031/#story/"+android.net.Uri.encode(s.id)
-                 else s.sources.firstOrNull()?.url ?: return msg(t("No public link","सार्वजनिक लिङ्क छैन"))
+        val link=ApiEndpoint.baseUrl+"/#story/"+android.net.Uri.encode(s.id)
         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,link),null))
     }
     fun openAccount(url:String) {
@@ -798,7 +797,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.officeRows(links:List
 private fun noticeDestination(n:JSONObject):String {
     if(!n.optBoolean("community"))return n.getString("url").also{require(safeWebUrl(it))}
     val route=if(n.optBoolean("attachment"))"/notice-files/" else "/#notice/"
-    return "http://localhost:8031"+route+android.net.Uri.encode(n.getString("id"))
+    return ApiEndpoint.baseUrl+route+android.net.Uri.encode(n.getString("id"))
 }
 
 private fun filteredNotices(notices:List<JSONObject>,query:String,d:String,m:String,w:String,province:String,interests:String):List<JSONObject>{

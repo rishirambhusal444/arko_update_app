@@ -106,14 +106,22 @@ class NewsApi {
         googleChallenge = null
         googleTransfer = null
     }
-    suspend fun request(path: String, method: String = "GET", body: JSONObject? = null): String = withContext(Dispatchers.IO) {
+    suspend fun request(path: String, method: String = "GET", body: JSONObject? = null): String =
+        requestJson(path, method, body?.toString())
+
+    suspend fun importNotices(mode: String, rows: JSONArray): JSONObject {
+        require(mode in setOf("preview", "publish", "submit"))
+        return JSONObject(requestJson("/newsroom/import-notices/$mode", "POST", rows.toString()))
+    }
+
+    private suspend fun requestJson(path: String, method: String, body: String?): String = withContext(Dispatchers.IO) {
         val c = URI(ApiEndpoint.baseUrl + path).toURL().openConnection() as HttpURLConnection
         try {
-            c.connectTimeout = 3000; c.readTimeout = if(path.endsWith("/extract")) 45000 else 15000; c.requestMethod = method
+            c.connectTimeout = 10000; c.readTimeout = if(method!="GET") 60000 else 20000; c.requestMethod = method
             token?.let { c.setRequestProperty("Authorization", "Bearer $it") }
             if(body != null) {
                 c.doOutput = true; c.setRequestProperty("Content-Type", "application/json")
-                c.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+                c.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             }
             val code = c.responseCode
             val text = (if(code in 200..299) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() }.orEmpty()

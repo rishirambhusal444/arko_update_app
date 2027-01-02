@@ -1,5 +1,12 @@
 package com.arkoupdate.app
 
+internal fun mayPostStory(role: String?, scope: String) =
+    (role == "senior_editor" && scope in setOf("local", "national", "international")) ||
+        (role == "editor" && scope == "local")
+
+internal fun mayPostNotice(role: String?, level: String) =
+    role == "senior_editor" || (role == "editor" && level.isNotBlank() && level != "Federal")
+
 /** Mirrors the newsroom's review restrictions for presenting actions. The API checks each decision. */
 internal class ReviewOptions(
     role: String?,
@@ -7,8 +14,10 @@ internal class ReviewOptions(
     val notice: Boolean,
     noticeAllowed: Boolean = false,
     scope: String = "",
-    district: String = ""
+    district: String = "",
+    level: String = ""
 ) {
+    val canPostOwn = own && if (notice) mayPostNotice(role, level) else mayPostStory(role, scope)
     val canReview = !own && role in setOf("editor", "senior_editor") && (!notice || noticeAllowed)
     val areas = buildList {
         if (canReview && !notice) {
