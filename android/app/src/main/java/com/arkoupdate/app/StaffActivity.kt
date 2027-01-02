@@ -55,6 +55,11 @@ private fun StaffDesk(exit:()->Unit) {
     val scope=rememberCoroutineScope()
     val role=api.role.orEmpty()
     fun open(name:String){page=name;message=""}
+    fun homePage() = when(api.role) {
+        "reader" -> "reader"
+        "super_admin", "admin", "editor", "senior_editor" -> "review"
+        else -> "mine"
+    }
     fun back(){when(page){
         "write" -> open("mine")
         "apply" -> open("reader")
@@ -77,7 +82,7 @@ private fun StaffDesk(exit:()->Unit) {
         HorizontalDivider()
         if(role.isNotEmpty()){
             Text(role.replace('_',' ').uppercase()+"  ·  "+api.email,Modifier.padding(horizontal=18.dp,vertical=7.dp),fontSize=13.sp)
-            if(role!="reader" && role!="super_admin" && page!="write") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
+            if(role in setOf("reporter","contributor","editor","senior_editor") && page!="write") Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal=10.dp),horizontalArrangement=Arrangement.spacedBy(7.dp)){
                 if(role.endsWith("editor")) {
                     FilterChip(page=="review",{open("review")},{Text("News review")})
                     FilterChip(page=="noticeReview",{open("noticeReview")},{Text("Notice review")})
@@ -117,8 +122,7 @@ private fun StaffDesk(exit:()->Unit) {
                                     val result=api.googleVerify(idToken)
                                     googleNext=result.optString("next")
                                     googleEmail=result.optString("email")
-                                    open(if(googleNext.isNotEmpty()) "google_finish" else if(api.role=="reader") "reader"
-                                        else if(api.role=="super_admin"||api.role.orEmpty().endsWith("editor")) "review" else "mine")
+                                    open(if(googleNext.isNotEmpty()) "google_finish" else homePage())
                                 } catch(e:Exception) { message=e.message ?: "Google sign-in was cancelled" }
                                 finally { busy=false }
                             }
@@ -138,7 +142,7 @@ private fun StaffDesk(exit:()->Unit) {
                                             if(e.message?.contains("Invalid credentials") != true) throw e
                                             api.loginReader(email.trim(),password)
                                         }
-                                        open(if(api.role=="reader") "reader" else if(api.role=="super_admin"||api.role.orEmpty().endsWith("editor"))"review" else "mine")
+                                        open(homePage())
                                     }catch(e:java.io.IOException){message="Cannot reach the newsroom. Check your internet connection."}
                                     catch(e:Exception){message=e.message.orEmpty()}
                                     finally{busy=false;password=""}
@@ -165,8 +169,7 @@ private fun StaffDesk(exit:()->Unit) {
                                 try {
                                     api.googleFinish(if(googleNext=="username") value.trim() else null,
                                         if(googleNext=="link") value else null)
-                                    open(if(api.role=="reader") "reader" else if(api.role=="super_admin"||
-                                        api.role.orEmpty().endsWith("editor")) "review" else "mine")
+                                    open(homePage())
                                 } catch(e:Exception) { message=e.message.orEmpty() }
                                 finally { busy=false }
                             }

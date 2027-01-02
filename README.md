@@ -1,6 +1,12 @@
 # Arko Update for Android
 
-Kotlin and Jetpack Compose source for the 0.5.10 preview build. The Android project is in **android/**. Its Gradle build packages **web/dist/** as offline assets. Keep both directories together.
+Kotlin and Jetpack Compose source for the 0.5.11 preview build. The Android project is in **android/**. Its Gradle build packages **web/dist/** as offline assets. Keep both directories together.
+
+## Control Room
+
+Use **News review** or **Notice review** to select another contributor's submission. After reading it, choose the publication area when available and enter a review note. **Approve and publish** publishes immediately. News decisions and notice returns or declines require at least five characters of feedback. Authors can find feedback under **My stories** or **Notices**.
+
+Editors can publish local stories and review non-federal notices. Senior editors also handle national and international stories and federal notices. The admin panel is for **Team access**. Super Admins review role applications and agreements in the web Control Room.
 
 ## Build
 

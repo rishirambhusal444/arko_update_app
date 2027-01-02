@@ -14,7 +14,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -81,18 +80,19 @@ private fun StatusBadge(verified: Boolean, active: Boolean) {
 
 @Composable
 fun NewsroomScreen(api: NewsApi, mode:String="news") {
+    val scroll = rememberScrollState()
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
+        Modifier.fillMaxSize().verticalScroll(scroll).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         when(api.role) {
             "reporter", "contributor" -> ContributorRoom(api)
             "editor", "senior_editor" -> when(mode){
-                "notices" -> NoticeReviewRoom(api)
+                "notices" -> ReviewQueue(api, notice = true) { scroll.scrollTo(0) }
                 "published", "returned" -> MyEditorialDecisions(api,mode)
-                else -> EditorialRoom(api, senior = api.role == "senior_editor")
+                else -> ReviewQueue(api, notice = false) { scroll.scrollTo(0) }
             }
-            "super_admin"             -> SuperAdminPanel(api)
+            "super_admin", "admin" -> AdminPanel(api)
             else -> Text("This account has no newsroom role. Contact a Super Admin to request access.")
         }
     }
@@ -131,130 +131,188 @@ private fun ContributorRoom(api: NewsApi) {
 // ─── Editorial review queue ───────────────────────────────────────────────────
 
 @Composable
-private fun EditorialRoom(api: NewsApi, senior: Boolean) {
-    var articles by remember { mutableStateOf(emptyList<JSONObject>()) }
-    var message by remember { mutableStateOf("Loading the review queue…") }
+private fun ReviewQueue(api: NewsApi, notice: Boolean, showStatus: suspend () -> Unit) {
     val scope = rememberCoroutineScope()
+    val route = if (notice) "/newsroom/notices" else "/editorial"
+    val noun = if (notice) "notice" else "story"
+    var items by remember { mutableStateOf(emptyList<JSONObject>()) }
+    var selectedId by remember { mutableStateOf("") }
+    var search by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var problem by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
     fun refresh() {
+        if (busy) return
+        busy = true
+        problem = ""
         scope.launch {
             try {
-                val array = JSONArray(api.request("/editorial/queue"))
-                articles = (0 until array.length()).map { array.getJSONObject(it) }
-                message = if(articles.isEmpty()) "The review queue is clear." else "${articles.size} submission(s) awaiting review"
-            } catch(e: Exception) { message = e.message.orEmpty() }
+                val data = JSONArray(api.request(route + if (notice) "/review-queue" else "/queue"))
+                items = List(data.length()) { data.getJSONObject(it) }
+                    .sortedBy { item ->
+                        val options = item.reviewOptions(api.role, notice)
+                        when {
+                            options.canPublish -> 0
+                            options.canReview -> 1
+                            else -> 2
+                        }
+                    }
+            } catch (e: Exception) {
+                problem = e.message ?: "Could not load the review queue."
+            } finally { busy = false }
         }
     }
     LaunchedEffect(Unit) { refresh() }
-    Text(if(senior) "Senior editor review" else "Editor review", fontSize = 20.sp)
-    TextButton(onClick = ::refresh) { Text("Refresh queue") }
-    Text(message, color = MaterialTheme.colorScheme.primary)
-    articles.forEach { article ->
-        EditorialArticleCard(article, senior) { action, reason, scopeName, importance, hours ->
-            scope.launch {
-                try {
-                    api.request("/editorial/${article.getString("id")}/decision", "POST",
-                        JSONObject().put("action", action).put("reason", reason).put("scope", scopeName).put("importance",importance).put("breaking_hours",hours))
-                    message = "Decision saved."
-                    refresh()
-                } catch(e: Exception) { message = e.message.orEmpty() }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (notice) "Notice review queue" else "News review queue", Modifier.weight(1f),
+            fontSize = 21.sp, fontWeight = FontWeight.Bold)
+        TextButton(enabled = !busy, onClick = { message = ""; refresh() }) { Text("Refresh") }
+    }
+    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (message.isNotBlank()) Text(message, color = Color(0xFF146445))
+    if (problem.isNotBlank()) Text(problem, color = MaterialTheme.colorScheme.error)
+    if (items.isEmpty()) {
+        if (!busy && problem.isBlank()) Text("The review queue is clear.")
+        return
+    }
+    Text("Pending · ${items.size}", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+    if (items.size > 1) {
+        OutlinedTextField(search, { search = it }, Modifier.fillMaxWidth(), enabled = !busy,
+            singleLine = true, label = { Text("Search submissions") })
+    }
+    val rows = items.filter { item ->
+        items.size == 1 || listOf("title", "district", "author", "office", "category", "scope").any {
+            item.optString(it).contains(search.trim(), ignoreCase = true)
+        }
+    }
+    if (rows.isEmpty()) {
+        Text("No matching submissions.")
+        return
+    }
+    val index = rows.indexOfFirst { it.getString("id") == selectedId }.coerceAtLeast(0)
+    if (rows.size > 1 && !busy) {
+        Picker(rows.map { (if (it.optBoolean("own")) "My submission · " else "") + it.optString("title") },
+            index, Modifier.fillMaxWidth().border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(12.dp))) {
+            selectedId = rows[it].getString("id")
+            message = ""
+            problem = ""
+        }
+    }
+    val item = rows[index]
+    val id = item.getString("id")
+    key(id) {
+        ReviewCard(item, item.reviewOptions(api.role, notice), busy) { body ->
+            if (!busy) {
+                busy = true
+                message = ""
+                problem = ""
+                scope.launch {
+                    try {
+                        api.request("$route/$id/decision", "POST", body)
+                        items = items.filterNot { it.getString("id") == id }
+                        selectedId = ""
+                        search = ""
+                        message = noun.replaceFirstChar { it.uppercase() } + when (body.getString("action")) {
+                            "publish" -> " published."
+                            "return" -> " returned with feedback."
+                            else -> " declined with feedback."
+                        }
+                    } catch (e: Exception) {
+                        problem = e.message ?: "Decision could not be saved. Refresh to check its status."
+                    } finally { busy = false }
+                    showStatus()
+                }
             }
         }
     }
 }
 
+private fun JSONObject.reviewOptions(role: String?, notice: Boolean) = ReviewOptions(
+    role, optBoolean("own"), notice, optBoolean("canReview"), optString("scope"), optString("district")
+)
+
 @Composable
-private fun EditorialArticleCard(
-    article: JSONObject,
-    senior: Boolean,
-    onDecision: (String, String, String, Int, Int) -> Unit
-) {
-    val uri=LocalUriHandler.current
-    val durations=listOf(0,1,2,3,6,12,24)
-    var priority by remember(article.optString("id")) {mutableIntStateOf(0)}
-    var duration by remember(article.optString("id")) {mutableIntStateOf(0)}
-    var reason by remember(article.optString("id")) { mutableStateOf("") }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(article.optString("title"), fontSize = 18.sp)
-            Text(article.optString("summary"))
-            Text("${article.optString("district")} · ${article.optString("category")}")
-            Text("Source: ${article.optString("source")}")
-            Text(article.optString("author")+" · "+article.optString("event_time")+" · "+article.optString("ward"))
-            Text(article.optString("body"))
-            val place=article.optJSONObject("place")
-            if(place!=null)Text(listOf("municipality","lat","lon").mapNotNull{if(place.isNull(it))null else place.getString(it)}.joinToString(" · "))
-            val story=Story.from(article)
-            (story.references.map{it.title to it.url}+story.images.map{it.caption.ifBlank{"Photo"} to it.url}).forEach{(title,url)->
-                TextButton(onClick={runCatching{uri.openUri(url)}}){Text(title+" ↗ "+url)}
+private fun ReviewCard(item: JSONObject, options: ReviewOptions, busy: Boolean, send: (JSONObject) -> Unit) {
+    val uri = LocalUriHandler.current
+    val notice = options.notice
+    val scopes = options.areas
+    val durations = listOf(0, 1, 2, 3, 6, 12, 24)
+    var coverage by remember { mutableIntStateOf(options.initialArea) }
+    var priority by remember { mutableIntStateOf(item.optInt("importance", 1).coerceIn(1, 5) - 1) }
+    var duration by remember { mutableIntStateOf(0) }
+    var note by remember { mutableStateOf("") }
+    val canGiveFeedback = !busy && options.canSubmit("return", note)
+    fun decide(action: String) {
+        if (busy || !options.canSubmit(action, note)) return
+        val body = JSONObject().put("action", action).put(if (notice) "note" else "reason", note.trim())
+        if (!notice && action == "publish") {
+            body.put("scope", scopes[coverage]).put("importance", priority + 1).put("breaking_hours", durations[duration])
+        }
+        send(body)
+    }
+    OutlinedCard(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val fields = if (notice) listOf("level", "topic", "office", "district", "date")
+                else listOf("scope", "category", "author", "district", "event_time")
+            Text(fields.map { item.optString(it) }.filter { it.isNotBlank() }.joinToString(" · "),
+                style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(item.optString("title"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            if (!notice) Text(item.optString("summary"), fontWeight = FontWeight.SemiBold)
+            Text(item.optString("body"))
+            if (notice) {
+                val link = item.optString("url")
+                if (safeWebUrl(link)) TextButton(onClick = { runCatching { uri.openUri(link) } }) { Text("Verify official source ↗") }
+                if (item.optBoolean("attachment")) Text("Open the web Control Room to check the attached file.")
+            } else {
+                val place = item.optJSONObject("place")
+                val location = listOfNotNull(place?.optString("municipality"), item.optString("ward").takeIf { it.isNotBlank() }?.let { "Ward $it" })
+                if (location.isNotEmpty()) Text(location.joinToString(" · "))
+                Text("Source · ${item.optString("source")}", style = MaterialTheme.typography.bodySmall)
+                val story = Story.from(item)
+                (story.references.map { it.title to it.url } + story.images.map { it.caption.ifBlank { "Photo" } to it.url }).forEach { (title, url) ->
+                    TextButton(onClick = { runCatching { uri.openUri(url) } }) { Text("$title ↗ $url") }
+                }
             }
-            if(article.optBoolean("own")){
-                Text("Another editor must review this story.")
+            HorizontalDivider()
+            if (options.own) {
+                Text("You submitted this item. Another editor must review it.")
                 return@Column
             }
-            Text("Importance • 5 is highest")
-            Picker((1..5).map{it.toString()},priority,Modifier.fillMaxWidth()){priority=it}
-            Text("Breaking news duration")
-            Picker(durations.map{if(it==0)"Off" else "$it h"},duration,Modifier.fillMaxWidth()){duration=it}
-            OutlinedTextField(reason, { reason = it }, label = { Text("Review reason (required)") }, modifier = Modifier.fillMaxWidth(), minLines = 2)
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                OutlinedButton(enabled = reason.trim().length >= 5, onClick = { onDecision("return", reason.trim(), "local",priority+1,durations[duration]) }) { Text("Return") }
-                OutlinedButton(enabled = reason.trim().length >= 5, onClick = { onDecision("reject", reason.trim(), "local",priority+1,durations[duration]) }) { Text("Reject") }
-                if(article.optString("scope")=="local")
-                    Button(enabled = reason.trim().length >= 5, onClick = { onDecision("publish", reason.trim(), "local",priority+1,durations[duration]) }) { Text("Publish locally") }
+            if (!options.canReview) {
+                Text("Only a senior editor can review this notice.")
+                return@Column
             }
-            if(senior) Button(enabled = reason.trim().length >= 5, onClick = { onDecision("publish", reason.trim(), "national",priority+1,durations[duration]) }) {
-                Text("Publish nationally")
-            }
-            if(senior) Button(enabled = reason.trim().length >= 5, onClick = { onDecision("publish", reason.trim(), "international",priority+1,durations[duration]) }) {
-                Text("Publish internationally")
-            }
-        }
-    }
-}
-
-@Composable
-private fun NoticeReviewRoom(api:NewsApi){
-    var items by remember {mutableStateOf(emptyList<JSONObject>())}
-    var message by remember {mutableStateOf("Loading notice review queue…")}
-    val scope=rememberCoroutineScope()
-    fun refresh(){scope.launch{
-        try{
-            val rows=JSONArray(api.request("/newsroom/notices/review-queue"))
-            items=List(rows.length()){rows.getJSONObject(it)}
-            message=if(items.isEmpty())"No notices awaiting review." else "${items.size} notice(s) awaiting review"
-        }catch(e:Exception){message=e.message.orEmpty()}
-    }}
-    LaunchedEffect(Unit){refresh()}
-    Text("Notice review queue",fontSize=21.sp,fontWeight=FontWeight.Bold)
-    TextButton(onClick=::refresh){Text("Refresh queue")}
-    Text(message,color=MaterialTheme.colorScheme.primary)
-    val uri=LocalUriHandler.current
-    items.forEach{notice->
-        var feedback by remember(notice.optString("id")){mutableStateOf("")}
-        Card(Modifier.fillMaxWidth()){
-            Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(notice.optString("title"),style=MaterialTheme.typography.titleMedium)
-                Text(listOf(notice.optString("office"),notice.optString("district"),notice.optString("date")).filter{it.isNotBlank()}.joinToString(" · "))
-                Text(notice.optString("body"))
-                val link=notice.optString("url")
-                if(safeWebUrl(link))TextButton(onClick={uri.openUri(link)}){Text("Verify official source ↗")}
-                if(!notice.optBoolean("canReview"))Text("An independent eligible editor must review this notice.")
-                else{
-                    OutlinedTextField(feedback,{feedback=it},Modifier.fillMaxWidth(),label={Text("Feedback to contributor")},minLines=2)
-                    Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(7.dp)){
-                        for((action,label) in listOf("publish" to "Publish","return" to "Return for changes","reject" to "Decline")){
-                            val enabled=action=="publish"||feedback.trim().length>=5
-                            OutlinedButton(enabled=enabled,onClick={scope.launch{
-                                try{
-                                    api.request("/newsroom/notices/${notice.getString("id")}/decision","POST",
-                                        JSONObject().put("action",action).put("note",feedback.trim()))
-                                    refresh()
-                                }catch(e:Exception){message=e.message.orEmpty()}
-                            }}){Text(label)}
-                        }
+            Text("Review decision", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            if (!options.canPublish) {
+                Text("A senior editor must publish this story. You can return it for changes or decline it.")
+            } else if (!notice) {
+                if (scopes.size > 1) {
+                    Text("Publish to", style = MaterialTheme.typography.labelLarge)
+                    Picker(scopes.map { it.replaceFirstChar { c -> c.uppercase() } }, coverage, Modifier.fillMaxWidth()) { coverage = it }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Priority · 5 highest", style = MaterialTheme.typography.labelLarge)
+                        Picker((1..5).map { it.toString() }, priority, Modifier.fillMaxWidth()) { priority = it }
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Mark as breaking", style = MaterialTheme.typography.labelLarge)
+                        Picker(durations.map { if (it == 0) "Off" else "$it h" }, duration, Modifier.fillMaxWidth()) { duration = it }
                     }
                 }
             }
+            OutlinedTextField(note, { if (it.length <= 2000) note = it }, Modifier.fillMaxWidth(), enabled = !busy,
+                label = { Text(if (notice) "Feedback" else "Review note (required)") }, minLines = 2,
+                supportingText = { Text(if (notice) "Use at least 5 characters to return or decline." else
+                    "Use at least 5 characters. The writer sees feedback on returns and declines.") })
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { decide("return") }, enabled = canGiveFeedback, modifier = Modifier.weight(1.4f),
+                    contentPadding = PaddingValues(8.dp)) { Text("Return for changes") }
+                OutlinedButton(onClick = { decide("reject") }, enabled = canGiveFeedback, modifier = Modifier.weight(1f),
+                    contentPadding = PaddingValues(8.dp)) { Text("Decline", color = if (canGiveFeedback) MaterialTheme.colorScheme.error else Color.Unspecified) }
+            }
+            if (options.canPublish) Button(onClick = { decide("publish") }, enabled = !busy && options.canSubmit("publish", note),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Approve and publish") }
         }
     }
 }
@@ -285,7 +343,13 @@ private fun MyEditorialDecisions(api:NewsApi,mode:String){
     if(rows.isEmpty()&&message.isBlank())Text("No items here yet.")
     rows.forEach{(type,item)->Card(Modifier.fillMaxWidth()){
         Column(Modifier.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-            Text("$type · ${item.optString("status")}",color=MaterialTheme.colorScheme.primary)
+            val status = when (item.optString("decision")) {
+                "publish" -> "published"
+                "return" -> "returned"
+                "reject" -> "declined"
+                else -> item.optString("status")
+            }
+            Text("$type · $status",color=MaterialTheme.colorScheme.primary)
             Text(item.optString("title"),style=MaterialTheme.typography.titleMedium)
             if(item.optString("review_note").isNotBlank())Text("Feedback · ${item.optString("review_note")}")
         }
@@ -295,11 +359,10 @@ private fun MyEditorialDecisions(api:NewsApi,mode:String){
 // ─── Super Admin Management Panel ────────────────────────────────────────────
 
 @Composable
-private fun SuperAdminPanel(api: NewsApi) {
-    Text("System Administration", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-    Text("Manage accounts and access. Only editors review or publish content.",
-        color = Color(0xFFAAAAAA), fontSize = 13.sp)
-    Text("Staff roles are assigned after identity review in Role applications. Direct role changes are blocked.")
+private fun AdminPanel(api: NewsApi) {
+    Text("Team access", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    Text(if (api.role == "super_admin") "Review role applications and agreements in the web Control Room."
+        else "Manage active access for editorial staff.", style = MaterialTheme.typography.bodyMedium)
     UsersTable(api)
 }
 
@@ -311,6 +374,13 @@ private fun UsersTable(api: NewsApi) {
     var message by remember { mutableStateOf("Loading accounts…") }
     var filterRole by remember { mutableStateOf("all") }
     var filterMenu by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf("All") }
+    val owner = api.role == "super_admin"
+    fun statusOf(row: JSONObject) = when {
+        !row.optBoolean("active") -> "Suspended"
+        !row.optBoolean("verified") && row.optString("role") != "reader" -> "Pending"
+        else -> "Active"
+    }
     val scope = rememberCoroutineScope()
 
     fun refresh() {
@@ -333,7 +403,7 @@ private fun UsersTable(api: NewsApi) {
                     Text(if(filterRole == "all") "All roles" else roleLabel(filterRole), fontSize = 12.sp)
                 }
                 DropdownMenu(filterMenu, onDismissRequest = { filterMenu = false }) {
-                    listOf("all", "reporter", "contributor", "editor", "senior_editor").forEach { r ->
+                    (listOf("all") + users.map { it.optString("role") }.distinct().sorted()).forEach { r ->
                         DropdownMenuItem(text = { Text(if(r == "all") "All roles" else roleLabel(r)) }, onClick = { filterRole = r; filterMenu = false })
                     }
                 }
@@ -342,16 +412,12 @@ private fun UsersTable(api: NewsApi) {
         }
     }
 
-    // ── Stats bar ────────────────────────────────────────────────────────────
-    val total   = users.size
-    val pending = users.count { !it.optBoolean("verified") && it.optBoolean("active") }
-    val susp    = users.count { !it.optBoolean("active") }
-    if(total > 0) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        StatChip("$total total",   Color(0xFF455A64))
-        StatChip("$pending pending", Color(0xFFF57C00))
-        StatChip("$susp suspended", Color(0xFFD32F2F))
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf("All", "Active", "Pending", "Suspended").forEach { label ->
+            val count = users.count { label == "All" || statusOf(it) == label }
+            FilterChip(selected = status == label, onClick = { status = label }, label = { Text("$label $count") })
+        }
     }
-
     HorizontalDivider()
 
     // ── User rows ────────────────────────────────────────────────────────────
@@ -359,7 +425,8 @@ private fun UsersTable(api: NewsApi) {
     OutlinedTextField(query,{query=it},Modifier.fillMaxWidth(),label={Text("Search people or districts")},singleLine=true)
     val filtered = users.filter { row ->
         (filterRole=="all"||row.optString("role")==filterRole) &&
-        listOf("display_name","email","district","organization").any{row.optString(it).contains(query.trim(),true)}
+        (status == "All" || statusOf(row) == status) &&
+        listOf("username","display_name","email","district","organization").any{row.optString(it).contains(query.trim(),true)}
     }
     if(filtered.isEmpty()) {
         Text("No accounts match this filter.", color = Color.Gray, fontSize = 14.sp)
@@ -367,7 +434,9 @@ private fun UsersTable(api: NewsApi) {
         filtered.forEach { user ->
             UserRow(
                 user = user,
-                isSelf = user.optString("role") == "super_admin",
+                protectedAccount = user.optString("role") == "super_admin" || user.optString("email") == api.email ||
+                    (!owner && user.optString("role") in setOf("admin", "reader")),
+                editProfile = owner && user.optString("role") != "reader",
                 onSave = { role, verified, active, displayName, district, organization ->
                     scope.launch {
                         try {
@@ -385,36 +454,23 @@ private fun UsersTable(api: NewsApi) {
 }
 
 @Composable
-private fun StatChip(label: String, color: Color) {
-    Text(
-        label,
-        color = color,
-        fontSize = 11.sp,
-        fontWeight = FontWeight.Bold,
-        modifier = Modifier
-            .background(color.copy(alpha = 0.12f), RoundedCornerShape(6.dp))
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-    )
-}
-
-@Composable
 private fun UserRow(
     user: JSONObject,
-    isSelf: Boolean,
+    protectedAccount: Boolean,
+    editProfile: Boolean,
     onSave: (String, Boolean, Boolean, String, String, String) -> Unit
 ) {
     var expanded    by remember(user.optString("id")) { mutableStateOf(false) }
-    var role        by remember(user.optString("id"), user.optString("role"))         { mutableStateOf(user.optString("role")) }
+    val role = user.optString("role")
     var verified    by remember(user.optString("id"), user.optBoolean("verified"))    { mutableStateOf(user.optBoolean("verified")) }
     var active      by remember(user.optString("id"), user.optBoolean("active"))      { mutableStateOf(user.optBoolean("active")) }
     var displayName by remember(user.optString("id"), user.optString("display_name")) { mutableStateOf(user.optString("display_name")) }
     var district    by remember(user.optString("id"), user.optString("district"))     { mutableStateOf(user.optString("district")) }
     var organization by remember(user.optString("id"), user.optString("organization")) { mutableStateOf(user.optString("organization")) }
-    var roleMenu    by remember { mutableStateOf(false) }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        onClick = { if(!isSelf) expanded = !expanded }
+        onClick = { if(!protectedAccount) expanded = !expanded }
     ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
 
@@ -427,12 +483,12 @@ private fun UserRow(
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     RoleBadge(role)
-                    StatusBadge(verified, active)
-                    if(!isSelf) Text(if(expanded) "▲" else "▼", fontSize = 12.sp, color = Color.Gray)
+                    StatusBadge(verified || role == "reader", active)
+                    if(!protectedAccount) Text(if(expanded) "▲" else "▼", fontSize = 12.sp, color = Color.Gray)
                 }
             }
 
-            if(!isSelf) {
+            if(!protectedAccount) {
                 TextButton(
                     onClick = { expanded = !expanded },
                     modifier = Modifier.fillMaxWidth()
@@ -441,57 +497,36 @@ private fun UserRow(
                 }
             }
 
-            if(isSelf) {
-                Text("Super Admin access is protected.", fontSize = 12.sp, color = Color(0xFF888888))
+            if(protectedAccount) {
+                Text("This account is protected.", fontSize = 12.sp, color = Color(0xFF888888))
             }
 
             // ── Expanded edit panel ──────────────────────────────────
-            if(expanded && !isSelf) {
+            if(expanded && !protectedAccount) {
                 HorizontalDivider()
 
-                OutlinedTextField(displayName, { displayName = it },
-                    label = { Text("Full name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(district, { district = it },
-                    label = { Text("Reporting district") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(organization, { organization = it },
-                    label = { Text("Organisation (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-
-                Text("Role: ${roleLabel(role)}", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-                Text("Role changes require a reviewed application in the web Control Room.",fontSize = 12.sp,color = Color.Gray)
-
-                // Verified / Active toggles
-                val profileReady = displayName.trim().length >= 2 && district.trim().length >= 2
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Switch(
-                            checked = verified,
-                            onCheckedChange = { verified = it },
-                            enabled = role !in setOf("reporter", "contributor") || profileReady
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Column {
-                            Text("Verified", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Text("Allows sign-in", fontSize = 11.sp, color = Color.Gray)
-                        }
+                val needsName = editProfile && role in setOf("reporter", "contributor") && verified && displayName.isBlank()
+                if (editProfile) {
+                    OutlinedTextField(displayName, { if (it.length <= 120) displayName = it },
+                        label = { Text("Full name") }, singleLine = true, modifier = Modifier.fillMaxWidth(), isError = needsName)
+                    OutlinedTextField(district, { if (it.length <= 100) district = it },
+                        label = { Text("District (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(organization, { if (it.length <= 160) organization = it },
+                        label = { Text("Organisation (optional)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Switch(checked = verified, onCheckedChange = { verified = it })
+                        Text("Verified")
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Switch(checked = active, onCheckedChange = { active = it })
-                        Spacer(Modifier.width(6.dp))
-                        Column {
-                            Text("Active", fontSize = 13.sp, fontWeight = FontWeight.Medium)
-                            Text("Account enabled", fontSize = 11.sp, color = Color.Gray)
-                        }
-                    }
+                    if (needsName) Text("Enter a name to verify this account.", color = MaterialTheme.colorScheme.error)
                 }
-
-                if(role in setOf("reporter", "contributor") && !profileReady) {
-                    Text("⚠ Name and district are required to verify a reporter.",
-                        color = Color(0xFFF57C00), fontSize = 12.sp)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Switch(checked = active, onCheckedChange = { active = it })
+                    Text("Active")
                 }
-
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { expanded = false }, modifier = Modifier.weight(1f)) { Text("Cancel") }
                     Button(
+                        enabled = !needsName,
                         onClick = { onSave(role, verified, active, displayName.trim(), district.trim(), organization.trim()); expanded = false },
                         modifier = Modifier.weight(1f)
                     ) { Text("Save changes") }
@@ -499,129 +534,4 @@ private fun UserRow(
             }
         }
     }
-}
-
-// ─── Create account form ──────────────────────────────────────────────────────
-
-@Composable
-private fun CreateUserForm(api: NewsApi, onCreated: () -> Unit) {
-    var email        by remember { mutableStateOf("") }
-    var password     by remember { mutableStateOf("") }
-    var displayName  by remember { mutableStateOf("") }
-    var district     by remember { mutableStateOf("") }
-    var organization by remember { mutableStateOf("") }
-    var role         by remember { mutableStateOf("reporter") }
-    var verified     by remember { mutableStateOf(false) }
-    var roleMenu     by remember { mutableStateOf(false) }
-    var creating     by remember { mutableStateOf(false) }
-    var message      by remember { mutableStateOf("") }
-    val scope = rememberCoroutineScope()
-
-    Text("Create newsroom account", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-    Text("Set up an account for a reporter, editor, or other newsroom member.",
-        color = Color(0xFFAAAAAA), fontSize = 13.sp)
-
-    OutlinedTextField(displayName, { displayName = it },
-        label = { Text("Full name") }, placeholder = { Text("Reporter's display name") },
-        singleLine = true, enabled = !creating, modifier = Modifier.fillMaxWidth())
-
-    OutlinedTextField(district, { district = it },
-        label = { Text("Reporting district") }, placeholder = { Text("e.g. Kathmandu") },
-        singleLine = true, enabled = !creating, modifier = Modifier.fillMaxWidth())
-
-    OutlinedTextField(organization, { organization = it },
-        label = { Text("Organisation (optional)") }, placeholder = { Text("e.g. Arko Media") },
-        singleLine = true, enabled = !creating, modifier = Modifier.fillMaxWidth())
-
-    OutlinedTextField(email, { email = it },
-        label = { Text("Email address") }, placeholder = { Text("reporter@example.com") },
-        singleLine = true, enabled = !creating, modifier = Modifier.fillMaxWidth())
-
-    OutlinedTextField(password, { password = it },
-        label = { Text("Initial password (12+ characters)") },
-        visualTransformation = PasswordVisualTransformation(),
-        singleLine = true, enabled = !creating, modifier = Modifier.fillMaxWidth())
-    if(password.isNotEmpty() && password.length < 12)
-        Text("Password must be at least 12 characters.", color = Color(0xFFD32F2F), fontSize = 12.sp)
-
-    // Role picker
-    Text("Role", fontSize = 13.sp, color = Color.Gray)
-    Box {
-        OutlinedButton(onClick = { roleMenu = true }, enabled = !creating, modifier = Modifier.fillMaxWidth()) {
-            Text(roleLabel(role))
-        }
-        DropdownMenu(roleMenu, onDismissRequest = { roleMenu = false }) {
-            listOf("contributor", "reporter", "editor", "senior_editor").forEach { choice ->
-                DropdownMenuItem(
-                    text = { Column {
-                        Text(roleLabel(choice), fontWeight = FontWeight.Medium)
-                        Text(when(choice) {
-                            "reporter"      -> "Can submit news articles"
-                            "contributor"   -> "Limited submission access"
-                            "editor"        -> "Reviews and publishes locally"
-                            "senior_editor" -> "Can publish nationally"
-                            else            -> ""
-                        }, fontSize = 11.sp, color = Color.Gray)
-                    } },
-                    onClick = { role = choice; roleMenu = false }
-                )
-            }
-        }
-    }
-
-    // Verified toggle
-    val profileReady = displayName.trim().length >= 2 && district.trim().length >= 2
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Switch(
-            checked = verified,
-            onCheckedChange = { verified = it },
-            enabled = !creating && (role !in setOf("reporter", "contributor") || profileReady)
-        )
-        Spacer(Modifier.width(8.dp))
-        Column {
-            Text("Mark as verified", fontWeight = FontWeight.Medium)
-            Text("Unverified accounts cannot sign in. Verify only after identity is confirmed.",
-                fontSize = 11.sp, color = Color.Gray)
-        }
-    }
-    if(role in setOf("reporter", "contributor") && !profileReady) {
-        Text("⚠ Name and district are required before verifying a reporter.",
-            color = Color(0xFFF57C00), fontSize = 12.sp)
-    }
-
-    if(message.isNotEmpty()) {
-        val isError = message.startsWith("Error")
-        Text(message, color = if(isError) Color(0xFFD32F2F) else Color(0xFF388E3C), fontSize = 13.sp)
-    }
-
-    val canCreate = !creating
-            && email.contains('@')
-            && password.length >= 12
-            && displayName.trim().length >= 2
-
-    Button(
-        enabled = canCreate,
-        onClick = {
-            creating = true
-            scope.launch {
-                try {
-                    api.request("/admin/users", "POST", JSONObject()
-                        .put("email", email.trim())
-                        .put("password", password)
-                        .put("role", role)
-                        .put("verified", verified)
-                        .put("active", true)
-                        .put("display_name", displayName.trim())
-                        .put("district", district.trim())
-                        .put("organization", organization.trim()))
-                    message = "✓ Account created for ${email.trim()}. Share the password securely."
-                    email = ""; password = ""; displayName = ""; district = ""; organization = ""
-                    verified = false; role = "reporter"
-                    onCreated()
-                } catch(e: Exception) { message = "Error: ${e.message}" }
-                finally { creating = false }
-            }
-        },
-        modifier = Modifier.fillMaxWidth()
-    ) { Text(if(creating) "Creating account…" else "Create account") }
 }
